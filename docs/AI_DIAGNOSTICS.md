@@ -1,7 +1,7 @@
 # AI Diagnostics & Troubleshooting Center (v3.3)
 
 Read-only diagnostics for model configuration and inference troubleshooting.
-Built on Fleet Monitor v3.2.2 Model Control Center.
+Built on Home Fleet Monitor v3.2.2 Model Control Center.
 
 ## Goals
 
@@ -52,7 +52,7 @@ Direct Chat and Compare Models expose **Maximum Output Tokens**:
 - **Use model/client default** — omits `num_predict` / `max_tokens` (no silent 96/64/128 cap)
 - **Custom value** — positive integer; Ollama → `options.num_predict`; OpenAI-compatible → `max_tokens`
 
-Preference is stored in the browser (`localStorage`). Fleet Monitor profiles are not modified.
+Preference is stored in the browser (`localStorage`). Home Fleet Monitor profiles are not modified.
 
 ### Streaming diagnostics
 
@@ -86,14 +86,14 @@ home-directory paths in exports.
 
 ## Deployment / rollback (do not auto-deploy)
 
-Fleet Monitor v3.3 and AI Lab v1.3 can be deployed independently.
+Home Fleet Monitor v3.3 and AI Lab v1.3 can be deployed independently.
 
-- **Fleet Monitor rollback:** check out tag `v3.2.2` / commit `f9201f7` and restart the monitor service only after approval
+- **Home Fleet Monitor rollback:** check out tag `v3.2.2` / commit `f9201f7` and restart the monitor service only after approval
 - **AI Lab rollback:** restore the previous `ai-lab/` tree from `2ec462f` (pre output-token fix) or an earlier known-good revision
 - Runtime files (`ai_servers.json`, `model_profiles.json`, `diagnostic_history.json`) are local and not required in git
 
 ## Non-goals
 
 - Do not change model contexts, output limits, thinking, or GPU allocation
-- Do not restart Fleet Monitor, AI Lab, or inference services automatically
+- Do not restart Home Fleet Monitor, AI Lab, or inference services automatically
 - Do not invent diagnostic values

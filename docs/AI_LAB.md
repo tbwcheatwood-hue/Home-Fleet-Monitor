@@ -2,19 +2,19 @@
 
 Station-local dashboard for AI server discovery, Direct Chat, Compare Models, and the Kayock QR Toolkit.
 
-AI Lab is a **companion application** to Kayock Fleet Monitor. It is not a replacement for Fleet Monitor telemetry. Discovery reuses each machine’s Fleet Monitor `/metrics` feed, then verifies candidate chat endpoints from the Station LAN before exposing them for inference.
+AI Lab is a **companion application** to Home Fleet Monitor. It is not a replacement for Home Fleet Monitor telemetry. Discovery reuses each machine’s Home Fleet Monitor `/metrics` feed, then verifies candidate chat endpoints from the Station LAN before exposing them for inference.
 
-## Relationship to Fleet Monitor
+## Relationship to Home Fleet Monitor
 
 | Component | Role |
 |---|---|
-| Fleet Monitor (`:5000` / peer ports) | Machine metrics, AI server inventory, GPU/CPU samplers |
+| Home Fleet Monitor (`:5000` / peer ports) | Machine metrics, AI server inventory, GPU/CPU samplers |
 | AI Lab (`:3010`) | Operator UI for chat/compare/QR against verified endpoints |
 | Canonical GitHub repo | [kayock/FOXAI-AI-Lab](https://github.com/kayock/FOXAI-AI-Lab) (v1.3.1) |
-| Convenience mirror in Fleet Monitor | `ai-lab/` |
+| Convenience mirror in Home Fleet Monitor | `ai-lab/` |
 | Runtime on Ubuntu Station | `/home/kayock/Applications/FoxaiAiLab` via user systemd `foxai-ai-lab.service` |
 
-Do not merge AI Lab into the Fleet Monitor Python process. Keep the separate port and service so chat timeouts cannot stall fleet sampling.
+Do not merge AI Lab into the Home Fleet Monitor Python process. Keep the separate port and service so chat timeouts cannot stall fleet sampling.
 
 ## Streaming timeouts (v1.3.1)
 
@@ -38,13 +38,13 @@ python3 -m venv .venv
 chmod +x start.sh
 ```
 
-Or sync from the Fleet Monitor convenience mirror:
+Or sync from the Home Fleet Monitor convenience mirror:
 
 ```bash
 rsync -a --exclude='.venv' --exclude='__pycache__' ai-lab/ ~/Applications/FoxaiAiLab/
 ```
 
-User systemd unit example: `deploy/foxai-ai-lab.service` (or `ai-lab/deploy/` in Fleet Monitor).
+User systemd unit example: `deploy/foxai-ai-lab.service` (or `ai-lab/deploy/` in Home Fleet Monitor).
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -74,7 +74,7 @@ curl -sS http://127.0.0.1:3010/api/health
 
 ## Model discovery
 
-1. Poll Fleet Monitor `/metrics` on Ubuntu Station, Ubuntu Portable, and Windows.
+1. Poll Home Fleet Monitor `/metrics` on Ubuntu Station, Ubuntu Portable, and Windows.
 2. Normalize loopback hosts to each machine’s LAN IP so Station can reach peers.
 3. Probe each candidate (`/api/tags` + `/api/ps` for Ollama, `/v1/models` or `/props` for OpenAI-compatible / llama-server).
 4. Deduplicate by `(machine, lan_host, port)`.

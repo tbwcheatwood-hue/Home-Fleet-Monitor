@@ -1,4 +1,4 @@
-"""Kayock Fleet Monitor v3 — cross-platform (Windows/Linux) Flask dashboard
+"""Home Fleet Monitor v3 — cross-platform (Windows/Linux) Flask dashboard
 for system metrics, AI model servers and three-machine fleet monitoring.
 
 * Binds to 127.0.0.1 by default; LAN binding is an explicit operator choice
@@ -45,7 +45,7 @@ from utils import utc_now_iso
 _werkzeug_log = logging.getLogger("werkzeug")
 _werkzeug_log.setLevel(logging.WARNING)  # avoid a log line every 2 s poll
 
-APP_NAME = "Kayock Fleet Monitor"
+APP_NAME = "Home Fleet Monitor"
 APP_VERSION = "3.3.1"
 
 

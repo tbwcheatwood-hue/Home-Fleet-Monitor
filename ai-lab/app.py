@@ -1,6 +1,6 @@
 """FOXAI AI Lab Command Center — Station-local dashboard.
 
-Aggregates Fleet Monitor discovery, provides direct chat/compare against
+Aggregates Home Fleet Monitor discovery, provides direct chat/compare against
 verified endpoints, and hosts the Kayock QR Toolkit (generate + scan).
 """
 from __future__ import annotations

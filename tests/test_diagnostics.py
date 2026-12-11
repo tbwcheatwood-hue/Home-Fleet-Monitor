@@ -1,4 +1,4 @@
-"""Regression tests for Fleet Monitor v3.3 AI Diagnostics."""
+"""Regression tests for Home Fleet Monitor v3.3 AI Diagnostics."""
 from __future__ import annotations
 
 import pytest

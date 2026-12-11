@@ -204,7 +204,7 @@
   });
 
   async function refreshDiscovery() {
-    byId("servers-status").textContent = "Refreshing Fleet Monitor discovery…";
+    byId("servers-status").textContent = "Refreshing Home Fleet Monitor discovery…";
     try {
       const res = await fetch("/api/servers", { cache: "no-store" });
       const body = await res.json();
@@ -904,7 +904,7 @@
         .map((s) => ({ name: `AI · ${s.machine} · ${s.engine}`, href: s.endpoint }));
       const all = [
         { name: "AI Lab Command Center", href: "http://10.0.0.202:3010/" },
-        { name: "Fleet Monitor (Station)", href: "http://10.0.0.202:5000/" },
+        { name: "Home Fleet Monitor (Station)", href: "http://10.0.0.202:5000/" },
         { name: "LocalForge", href: "http://10.0.0.202:3473/" },
         ...links,
         ...serverLinks,

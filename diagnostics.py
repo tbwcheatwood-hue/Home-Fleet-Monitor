@@ -1,4 +1,4 @@
-"""AI Diagnostics & Troubleshooting Center (Fleet Monitor v3.3).
+"""AI Diagnostics & Troubleshooting Center (Home Fleet Monitor v3.3).
 
 Read-only configuration inspection, inference request history, stop-reason
 classification, configuration conflict detection, and rules-based findings.
@@ -129,7 +129,7 @@ def _port_from_card(card: dict, parsed_port: int | None) -> int | None:
 def resolve_inspect_endpoint(
         endpoint: str | None, *, card: dict | None = None,
         peer_host: str | None = None) -> dict:
-    """Resolve the backend URL for diagnostics from this Fleet Monitor host.
+    """Resolve the backend URL for diagnostics from this Home Fleet Monitor host.
 
     Peer inventory often stores the peer's own loopback (127.0.0.1). Contacting
     that address from Station would hit Station's local engine — never do that.
@@ -615,18 +615,18 @@ def inspect_model_configuration(*, engine: str | None, endpoint: str | None,
         start = (profile.get("startup_settings") or {}).get(key)
         if req is not None:
             profile_fields[key] = _field(
-                req, source="Fleet Monitor saved profile (request preference)",
+                req, source="Home Fleet Monitor saved profile (request preference)",
                 layer="saved_profile")
         elif start is not None:
             profile_fields[key] = _field(
-                start, source="Fleet Monitor saved profile (startup preference)",
+                start, source="Home Fleet Monitor saved profile (startup preference)",
                 layer="saved_profile")
 
     # Card-reported context
     if card.get("context_tokens") is not None:
         backend["fields"].setdefault("context_window_card", _field(
             card.get("context_tokens"),
-            source="Fleet Monitor last discovery snapshot",
+            source="Home Fleet Monitor last discovery snapshot",
             layer="reported_effective"))
 
     return {
@@ -637,7 +637,7 @@ def inspect_model_configuration(*, engine: str | None, endpoint: str | None,
         "layers_legend": {
             "model_default": "Defaults from the model / Modelfile / weights metadata",
             "server_configuration": "Stored launch/server configuration",
-            "saved_profile": "Fleet Monitor profile preferences (not necessarily live)",
+            "saved_profile": "Home Fleet Monitor profile preferences (not necessarily live)",
             "client_request_override": "Values sent by a client for one request",
             "reported_effective": "Values verified from a live backend response",
         },
@@ -1183,7 +1183,7 @@ def sanitize_report(payload: dict) -> dict:
 
 
 def format_report_text(report: dict) -> str:
-    lines = ["Kayock Fleet Monitor — Diagnostic Report", "=" * 48]
+    lines = ["Home Fleet Monitor — Diagnostic Report", "=" * 48]
     ov = report.get("overview") or {}
     lines += [
         f"Timestamp: {report.get('generated_at_iso') or report.get('generated_at')}",

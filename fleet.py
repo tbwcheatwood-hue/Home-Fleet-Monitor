@@ -1,4 +1,4 @@
-"""Fleet Servers v3 — three-machine fleet monitoring for Kayock Fleet Monitor.
+"""Fleet Servers v3 — three-machine fleet monitoring for Home Fleet Monitor.
 
 Design rules:
 * Machines are configured manually (name + host + port of the remote

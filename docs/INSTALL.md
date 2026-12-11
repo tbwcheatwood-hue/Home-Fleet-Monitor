@@ -1,4 +1,4 @@
-# Kayock Fleet Monitor — Installation Guide
+# Home Fleet Monitor — Installation Guide
 
 Cross-platform system + AI-server monitor for Windows 11 and Ubuntu Linux.
 No AI model, cloud service, or external telemetry is required.
@@ -21,9 +21,8 @@ Optional tools (monitoring degrades honestly without them):
 ## Install from GitHub
 
 ```bash
-git clone https://github.com/kayock/Kayock-Fleet-Monitor.git
-cd Kayock-Fleet-Monitor
-git checkout fix/ai-lab-reliability   # or master once merged
+git clone https://github.com/tbwcheatwood-hue/Home-Fleet-Monitor.git
+cd Home-Fleet-Monitor
 ```
 
 ### Linux
@@ -38,14 +37,14 @@ Optional systemd user or system unit (example — adjust paths/user):
 
 ```ini
 [Unit]
-Description=Kayock Fleet Monitor
+Description=Home Fleet Monitor
 After=network.target
 
 [Service]
 Type=simple
 User=YOUR_USER
-WorkingDirectory=/path/to/Kayock-Fleet-Monitor
-ExecStart=/path/to/Kayock-Fleet-Monitor/start_linux.sh --host 0.0.0.0 --port 5000 --no-browser
+WorkingDirectory=/path/to/Home-Fleet-Monitor
+ExecStart=/path/to/Home-Fleet-Monitor/start_linux.sh --host 0.0.0.0 --port 5000 --no-browser
 Restart=always
 RestartSec=5
 

@@ -1,6 +1,6 @@
 # Intel GPU utilization — permissions note
 
-On Linux hosts with i915/xe integrated GPUs, Kayock Fleet Monitor reads:
+On Linux hosts with i915/xe integrated GPUs, Home Fleet Monitor reads:
 
 | Metric | Source | Privileges |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ sudo setcap cap_perfmon+ep "$(command -v intel_gpu_top)"
 
 Verify: `intel_gpu_top -J -s 1000 -n 1 -o -` as the monitor user.
 
-### Option B — ambient capability on the Fleet Monitor service
+### Option B — ambient capability on the Home Fleet Monitor service
 
 Add to the systemd unit (example):
 

@@ -11,7 +11,7 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
-echo Starting Kayock Fleet Monitor (Windows) ...
+echo Starting Home Fleet Monitor (Windows) ...
 echo LAN access for the other machines: edit monitor_config.json
 echo (set "host": "0.0.0.0") or run with --host 0.0.0.0
 echo (default URL http://127.0.0.1:5000 - the console below prints the exact URL if the port was busy)

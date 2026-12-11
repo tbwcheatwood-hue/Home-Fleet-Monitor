@@ -2521,7 +2521,7 @@
     if (!window.confirm(
       "Register these inference servers?\n\n"
       + lines.join("\n")
-      + "\n\nThis writes Fleet Monitor management configuration only.\n"
+      + "\n\nThis writes Home Fleet Monitor management configuration only.\n"
       + "It will NOT start, stop, restart, load, or unload any models."
     )) return;
     postJSON("/api/mcc/fleet-setup/apply", {

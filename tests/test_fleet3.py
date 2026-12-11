@@ -253,7 +253,7 @@ def test_dashboard_page_renders_with_tabs(three_machines):
     with urllib.request.urlopen(
             "http://127.0.0.1:5331/", timeout=5) as r:
         html = r.read().decode()
-    assert "Kayock Fleet Monitor" in html
+    assert "Home Fleet Monitor" in html
     assert 'id="machine-tabs"' in html
     assert 'id="view-all"' in html
     assert 'id="inventory-tbody"' in html

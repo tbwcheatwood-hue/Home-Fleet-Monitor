@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launcher for Kayock Fleet Monitor (Windows + Linux).
+"""Launcher for Home Fleet Monitor (Windows + Linux).
 
 Picks the first free port starting at 5000, optionally opens the browser and
 runs the Flask server. Press Ctrl+C to stop.
@@ -65,7 +65,7 @@ def pick_free_port(host: str, start: int, tries: int = PORT_TRIES) -> int:
 
 def cli_main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Kayock Fleet Monitor (local system + AI servers + fleet)")
+        description="Home Fleet Monitor (local system + AI servers + fleet)")
     parser.add_argument("--host", default=None,
                         help=f"bind address; default from monitor_config.json "
                              f"({DEFAULT_HOST} — use 0.0.0.0 for LAN access)")
@@ -99,7 +99,7 @@ def cli_main(argv=None) -> int:
 
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"
     print("=" * 64)
-    print("  Kayock Fleet Monitor v3 (system + AI servers + fleet)")
+    print("  Home Fleet Monitor v3 (system + AI servers + fleet)")
     print(f"  Dashboard : {url}" + ("   (LAN: also reachable via this "
                                         "machine's IP)" if host == "0.0.0.0" else ""))
     print(f"  Machine   : {machine_label or socket.gethostname()}")

@@ -3,7 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo ============================================================
-echo   Kayock Fleet Monitor - first-time setup (Windows)
+echo   Home Fleet Monitor - first-time setup (Windows)
 echo ============================================================
 echo.
 

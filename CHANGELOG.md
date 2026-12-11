@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Kayock Fleet Monitor are documented in this file.
+All notable changes to Home Fleet Monitor are documented in this file.
 
 ## [v3.3.1] — 2026-11-23
 
@@ -23,7 +23,7 @@ v1.3.1** is published separately at
 ### Verified live
 
 - DeepSeek Q8 extended stream via AI Lab: 895 tokens, 255.6s, 3.53 tok/s,
-  normal completion; diagnostic `0baa669fdd5b` retrieved in Fleet Monitor
+  normal completion; diagnostic `0baa669fdd5b` retrieved in Home Fleet Monitor
 - Three-machine fleet connectivity preserved; inference services not restarted
 
 ## [v3.3.0] — 2026-11-23
@@ -59,7 +59,7 @@ Station deploy commit: `3c9acc0` + `APP_VERSION=3.3.0` bump. AI Lab runtime
 - Removed hard-coded Direct Chat `max_tokens: 96` and Compare `max_tokens: 64`
 - Direct Chat / Compare: **Maximum Output Tokens** = model default or custom
 - Model-default mode omits Ollama `num_predict` and OpenAI `max_tokens`
-- Compact per-response diagnostic summary with Fleet Monitor deep link
+- Compact per-response diagnostic summary with Home Fleet Monitor deep link
 - `request_id` de-duplication on diagnostics ingest
 
 ### Safety / non-goals
@@ -117,7 +117,7 @@ model management from inference-server process control.
   management
 - Apply With Restart that rewrites startup args applies on the machine that owns
   `ai_servers.json` (not proxied as a silent remote config rewrite)
-- Peer Fleet Monitor instances must expose the adopt API for remote registration
+- Peer Home Fleet Monitor instances must expose the adopt API for remote registration
 
 ## [v3.2.1] — 2026-11-22
 

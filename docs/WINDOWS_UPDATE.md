@@ -20,7 +20,7 @@ before this upgrade).
 
 ### Exact permission needed for unattended deploy
 
-On the Windows account that owns the Fleet Monitor install (likely
+On the Windows account that owns the Home Fleet Monitor install (likely
 `kayoc` / `Eric`), append Station’s public key to:
 
 `C:\Users\<account>\.ssh\authorized_keys`
@@ -45,7 +45,7 @@ ssh -o BatchMode=yes YOUR_WINDOWS_USER@10.0.0.104 hostname
 
 ## Manual update (no SSH required)
 
-1. On Windows, stop Fleet Monitor (close the console or stop the task).
+1. On Windows, stop Home Fleet Monitor (close the console or stop the task).
 2. Backup `fleet.json`, `ai_servers.json`, `monitor_config.json` in the
    install folder.
 3. Either:

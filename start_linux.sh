@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kayock Fleet Monitor — start on Linux (Ubuntu Station / Ubuntu Portable)
+# Home Fleet Monitor — start on Linux (Ubuntu Station / Ubuntu Portable)
 # Opens the dashboard in your default browser at http://127.0.0.1:5000.
 #
 # LAN access (so the other machines can open THIS monitor):

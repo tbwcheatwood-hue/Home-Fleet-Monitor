@@ -1,4 +1,4 @@
-# Kayock Fleet Monitor
+# Home Fleet Monitor
 
 A cross-platform (Windows 11 + Ubuntu Linux) browser dashboard for **system
 health, AI model servers and three-machine fleet monitoring**. Each machine
@@ -11,9 +11,9 @@ dashboard runs fully offline after setup.
 
 ## Video demo
 
-[![Watch Kayock Fleet Monitor running across three machines](https://img.youtube.com/vi/iJTCwsJtFHw/hqdefault.jpg)](https://youtu.be/iJTCwsJtFHw)
+[![Watch Home Fleet Monitor running across three machines](https://img.youtube.com/vi/iJTCwsJtFHw/hqdefault.jpg)](https://youtu.be/iJTCwsJtFHw)
 
-[Watch the Kayock Fleet Monitor demo on YouTube](https://youtu.be/iJTCwsJtFHw) — a recording of the live dashboard and connected-machine monitoring.
+[Watch the Home Fleet Monitor demo on YouTube](https://youtu.be/iJTCwsJtFHw) — a recording of the live dashboard and connected-machine monitoring.
 
 ---
 
@@ -64,7 +64,7 @@ The monitor's **web port** must be reachable via TCP from other computers. UDP d
 For Windows on a trusted home LAN, an administrator may create a local-subnet-only inbound rule for the actual monitor port (example for port 5000):
 
 ```powershell
-New-NetFirewallRule -DisplayName "Kayock Fleet Monitor LAN" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Any -RemoteAddress LocalSubnet
+New-NetFirewallRule -DisplayName "Home Fleet Monitor LAN" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Any -RemoteAddress LocalSubnet
 ```
 
 This does **not** change the Windows network profile or unrelated service rules. Review the rule and restrict its scope as appropriate for your network.
@@ -100,7 +100,7 @@ across one machine or many (Windows, Linux, or mixed fleets).
 | Fleet inventory | Discovers inference servers and model installations on every connected machine |
 | Configure Fleet Management | Registers each eligible server **once**; all of its models inherit capabilities |
 | Load / Unload | Runtime model load/unload where the backend supports it (e.g. Ollama, LM Studio, Lemonade) |
-| Server registration | Writes Fleet Monitor management config only — does **not** start, stop, load, or unload anything by itself |
+| Server registration | Writes Home Fleet Monitor management config only — does **not** start, stop, load, or unload anything by itself |
 | Remote management | Proxied actions require explicit **Allow remote control** on that peer (off by default) |
 | Simple / Advanced / Expert | Progressive disclosure of settings and technical details |
 | Model profiles | Persistent per-installation profiles with sync, friendly names, tags, and notes |
@@ -125,7 +125,7 @@ Full detail: [`docs/MODEL_CONTROL_CENTER.md`](docs/MODEL_CONTROL_CENTER.md).
 
 ### FOXAI AI Lab (companion app on port 3010)
 
-Fleet Monitor inventories AI servers; **AI Lab** is a **separate repository and
+Home Fleet Monitor inventories AI servers; **AI Lab** is a **separate repository and
 service** for Direct Chat, Compare Models, and QR tooling against those endpoints.
 
 - Canonical repo: [kayock/FOXAI-AI-Lab](https://github.com/kayock/FOXAI-AI-Lab) (**v1.3.1**)
@@ -133,7 +133,7 @@ service** for Direct Chat, Compare Models, and QR tooling against those endpoint
 - Operator docs: [`docs/AI_LAB.md`](docs/AI_LAB.md)
 - Default local URL: `http://127.0.0.1:3010/` (Compare: `/#compare`)
 - Streaming chat uses first-token + inactivity timeouts (not a fixed 90s total)
-- Runtime stays independent; it reads Fleet Monitor `/metrics` and never auto-loads models.
+- Runtime stays independent; it reads Home Fleet Monitor `/metrics` and never auto-loads models.
 
 ## What the dashboard shows
 
@@ -224,7 +224,7 @@ assets and HTML↔JS id agreement.
 ## Files
 
 ```
-Kayock Fleet Monitor/
+Home Fleet Monitor/
 ├── app.py                Flask app: /metrics merge, /api/ai/*, /api/fleet/* + detail/proxy/discovery
 ├── sampler.py            THE single system sampler + cached snapshot
 ├── gpu.py                GPU collectors: Windows PDH/Get-Counter/nvidia-smi/WMI, Linux nvidia-smi + i915/sysfs + intel_gpu_top
@@ -302,7 +302,7 @@ Real captures from the three-machine fleet and an independent community hardware
 
 ### Connected fleet — Windows, Station, and Portable
 
-![Three machines connected to Kayock Fleet Monitor](docs/screenshots/fleet-overview.png)
+![Three machines connected to Home Fleet Monitor](docs/screenshots/fleet-overview.png)
 
 ### Ubuntu Portable performance
 

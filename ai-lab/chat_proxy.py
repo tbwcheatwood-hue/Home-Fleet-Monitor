@@ -4,7 +4,7 @@ Does not start, load, switch, or unload models. Requests go only to endpoints
 the caller selected. Thinking parameters are sent for Ollama only.
 
 Completed requests (streaming and non-streaming) emit metadata-only diagnostics
-to Fleet Monitor when configured (no prompts/responses/secrets).
+to Home Fleet Monitor when configured (no prompts/responses/secrets).
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import urllib.request
 from typing import Any, Iterator
 from urllib.parse import urlparse
 
-# Default: Station-local Fleet Monitor diagnostics ingest (no auth).
+# Default: Station-local Home Fleet Monitor diagnostics ingest (no auth).
 _DEFAULT_DIAG_URL = "http://127.0.0.1:5000/api/diagnostics/ingest"
 
 # Timeout defaults (seconds). Non-stream total keeps the historical 90s default;
@@ -188,7 +188,7 @@ def _machine_guess(endpoint: str) -> str | None:
 
 
 def _emit_diagnostic(result: dict, *, client: str = "foxai-ai-lab") -> None:
-    """Best-effort metadata post to Fleet Monitor. Never blocks chat on failure."""
+    """Best-effort metadata post to Home Fleet Monitor. Never blocks chat on failure."""
     url = (os.environ.get("FLEET_DIAGNOSTICS_URL") or _DEFAULT_DIAG_URL).strip()
     if not url or os.environ.get("FLEET_DIAGNOSTICS_DISABLE") == "1":
         return

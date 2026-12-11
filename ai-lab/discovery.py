@@ -1,6 +1,6 @@
 """Fleet-aware AI server discovery for the FOXAI AI Lab Command Center.
 
-Reuses each machine's Fleet Monitor /metrics (and fleet detail) rather than
+Reuses each machine's Home Fleet Monitor /metrics (and fleet detail) rather than
 running a competing scanner. Candidate endpoints are verified with short
 health probes before being exposed for chat.
 """

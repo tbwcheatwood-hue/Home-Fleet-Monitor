@@ -1,4 +1,4 @@
-"""Model Control Center helpers for Kayock Fleet Monitor v3.2.
+"""Model Control Center helpers for Home Fleet Monitor v3.2.
 
 Engine capability matrix, launch-arg parsing (active vs configured vs pending),
 persistent user profiles, inventory card shaping, and memory-warning estimates.
@@ -775,7 +775,7 @@ def management_setup_preview(card: dict) -> dict:
                 "machine_id": card.get("machine_id"),
                 "is_self": bool(card.get("is_self")),
                 "note": (
-                    "Writes Fleet Monitor management config only. Does not start, stop, "
+                    "Writes Home Fleet Monitor management config only. Does not start, stop, "
                     "load, or unload anything. Process control still requires an exe path."
                 ),
             })

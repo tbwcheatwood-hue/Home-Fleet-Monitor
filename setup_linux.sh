@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kayock Fleet Monitor — one-time Linux setup (Ubuntu Station / Ubuntu Portable)
+# Home Fleet Monitor — one-time Linux setup (Ubuntu Station / Ubuntu Portable)
 # Creates a local virtual environment and installs Flask + psutil.
 # No services, no autostart, no sudo beyond what pip needs inside .venv.
 set -e

@@ -1,6 +1,6 @@
 # Security guidance
 
-Kayock Fleet Monitor is intended for trusted local networks. It is not designed to be publicly internet-facing and does not provide a general user-authentication boundary for its management endpoints.
+Home Fleet Monitor is intended for trusted local networks. It is not designed to be publicly internet-facing and does not provide a general user-authentication boundary for its management endpoints.
 
 - Bind to `127.0.0.1` for local-only use. Enable LAN binding only on a trusted network.
 - Restrict inbound HTTP to trusted hosts or the local subnet through your firewall. Do not forward the dashboard port through your router.

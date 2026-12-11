@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Home Fleet Monitor
+GenericName=System and Fleet Dashboard
+Comment=System health, AI model servers and fleet monitoring
+Exec=/home/livingroom/JAWBS/Home-Fleet-Monitor/start_linux.sh
+TryExec=/home/livingroom/JAWBS/Home-Fleet-Monitor/start_linux.sh
+Path=/home/livingroom/JAWBS/Home-Fleet-Monitor
+Icon=/home/livingroom/.local/share/icons/hicolor/512x512/apps/home-fleet-monitor.png
+Terminal=false
+StartupNotify=true
+Categories=Utility;Monitor;
+Keywords=fleet;monitor;system;dashboard;gpu;ai;
