@@ -36,8 +36,45 @@ STAT_KEYS = ("cpu_pct", "ram_pct", "gpu_temp_c", "gpu_power_w",
 MAX_POINTS = 900
 PRUNE_INTERVAL_S = 3600
 
+#: Per-metric sample counts let a later flush merge a bucket without bias.
+_COUNT_COLUMNS = {
+    "cpu_pct": "n_cpu",
+    "ram_pct": "n_ram",
+    "gpu_temp_c": "n_temp",
+    "gpu_power_w": "n_power",
+    "gpu_util_pct": "n_util",
+    "vram_used_mib": "n_vram",
+}
+_COUNT_KEYS = tuple(_COUNT_COLUMNS[key] for key in METRIC_KEYS)
+
 _COLUMNS = ("node, ts, gpu_index, cpu_pct, ram_pct, gpu_temp_c, gpu_power_w, "
             "gpu_util_pct, vram_used_mib, vram_total_mib, model")
+_10S_COLUMNS = f"{_COLUMNS}, {', '.join(_COUNT_KEYS)}"
+_10S_PLACEHOLDERS = ", ".join("?" for _ in range(11 + len(_COUNT_KEYS)))
+_MERGE_METRICS = ", ".join(
+    f"{metric} = CASE "
+    f"WHEN excluded.{_COUNT_COLUMNS[metric]} = 0 THEN {metric} "
+    f"WHEN {_COUNT_COLUMNS[metric]} = 0 THEN excluded.{metric} "
+    f"ELSE ({metric} * {_COUNT_COLUMNS[metric]} "
+    f"+ excluded.{metric} * excluded.{_COUNT_COLUMNS[metric]}) "
+    f"/ ({_COUNT_COLUMNS[metric]} + excluded.{_COUNT_COLUMNS[metric]}) END"
+    for metric in METRIC_KEYS
+)
+_MERGE_COUNTS = ", ".join(
+    f"{count} = {count} + excluded.{count}" for count in _COUNT_KEYS
+)
+_INSERT_10S_SQL = (
+    f"INSERT INTO samples_10s ({_10S_COLUMNS}) VALUES ({_10S_PLACEHOLDERS}) "
+    "ON CONFLICT(node, ts, gpu_index) DO UPDATE SET "
+    f"{_MERGE_METRICS}, "
+    "vram_total_mib = CASE "
+    "WHEN excluded.vram_total_mib IS NULL THEN vram_total_mib "
+    "WHEN vram_total_mib IS NULL THEN excluded.vram_total_mib "
+    "WHEN excluded.vram_total_mib > vram_total_mib THEN excluded.vram_total_mib "
+    "ELSE vram_total_mib END, "
+    "model = COALESCE(excluded.model, model), "
+    f"{_MERGE_COUNTS}"
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -56,6 +93,12 @@ CREATE TABLE IF NOT EXISTS samples_10s (
     vram_used_mib REAL,
     vram_total_mib REAL,
     model TEXT,
+    n_cpu INTEGER NOT NULL DEFAULT 0,
+    n_ram INTEGER NOT NULL DEFAULT 0,
+    n_temp INTEGER NOT NULL DEFAULT 0,
+    n_power INTEGER NOT NULL DEFAULT 0,
+    n_util INTEGER NOT NULL DEFAULT 0,
+    n_vram INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (node, ts, gpu_index)
 );
 CREATE INDEX IF NOT EXISTS idx_10s_ts ON samples_10s(ts);
@@ -144,6 +187,7 @@ class HistoryDB:
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA)
+            self._migrate_10s_counts_locked()
             self._retention_days = DEFAULT_RETENTION_DAYS
             stored = None
             try:
@@ -191,14 +235,41 @@ class HistoryDB:
     # ------------------------------------------------------------------
     # ingest
     # ------------------------------------------------------------------
+    def _migrate_10s_counts_locked(self) -> None:
+        """Add metric counts to a database created before the merge fix."""
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(samples_10s)")}
+        for metric, count in _COUNT_COLUMNS.items():
+            if count in columns:
+                continue
+            self._conn.execute(
+                f"ALTER TABLE samples_10s ADD COLUMN {count} "
+                "INTEGER NOT NULL DEFAULT 1")
+            self._conn.execute(
+                f"UPDATE samples_10s SET {count} = "
+                f"CASE WHEN {metric} IS NULL THEN 0 ELSE 1 END")
+
     def feed(self, snapshot: dict[str, Any]) -> int:
         """Buffer one 1-second sample. Returns rows written on flush."""
         rows = self._rows_from_snapshot(snapshot)
+        if not rows:
+            return 0
         with self._lock:
             self._pending.extend(rows)
-            if len(self._pending) < self._flush_seconds:
-                return 0
-            return self._flush_locked()
+            buckets = {int(row["ts"]) - (int(row["ts"]) % self._flush_seconds)
+                       for row in self._pending}
+            gpus_per_second: dict[int, set[int]] = {}
+            for row in self._pending:
+                ts = int(row["ts"])
+                gpus_per_second.setdefault(ts, set()).add(int(row["gpu_index"]))
+            # A full bucket has one sample per second for every GPU. A raw row
+            # threshold would flush a 3-GPU machine after only four seconds.
+            max_gpus = max((len(indices) for indices in gpus_per_second.values()),
+                           default=1)
+            expected_rows = self._flush_seconds * max_gpus
+            if len(buckets) > 1 or len(self._pending) >= expected_rows:
+                return self._flush_locked()
+            return 0
 
     def flush(self) -> int:
         """Force a flush (used by tests and on shutdown)."""
@@ -263,12 +334,14 @@ class HistoryDB:
             acc = buckets.get(key)
             if acc is None:
                 acc = {"values": {k: [] for k in METRIC_KEYS},
+                       "counts": {k: 0 for k in METRIC_KEYS},
                        "vram_total_mib": [], "model": None}
                 buckets[key] = acc
             for key_metric in METRIC_KEYS:
                 val = row.get(key_metric)
                 if isinstance(val, (int, float)) and not isinstance(val, bool):
                     acc["values"][key_metric].append(float(val))
+                    acc["counts"][key_metric] += 1
             total = row.get("vram_total_mib")
             if isinstance(total, (int, float)) and not isinstance(total, bool):
                 acc["vram_total_mib"].append(float(total))
@@ -288,15 +361,14 @@ class HistoryDB:
                 _mean(acc["values"]["vram_used_mib"]),
                 _mean(acc["vram_total_mib"]),
                 acc["model"],
+                *[acc["counts"][key] for key in METRIC_KEYS],
             ))
             minutes.add((node, bucket - (bucket % self._rollup_seconds)))
         if not payload:
             return 0
         try:
             with self._conn:
-                self._conn.executemany(
-                    f"INSERT OR REPLACE INTO samples_10s ({_COLUMNS}) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)", payload)
+                self._conn.executemany(_INSERT_10S_SQL, payload)
                 for node, minute in minutes:
                     self._write_rollup_locked(node, minute)
             self._maybe_prune_locked()

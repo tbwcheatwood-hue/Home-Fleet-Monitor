@@ -12,6 +12,9 @@ class FakeGpuManager:
     def __init__(self):
         self.killed = []
 
+    def refresh(self):
+        return self.gpus()
+
     def gpus(self):
         return [GpuSample(index=0, name="RTX 3050", vendor="nvidia",
                           mem_used_mib=1024.0, mem_total_mib=6144.0,
@@ -75,6 +78,29 @@ def test_process_control_is_delegated(tmp_path):
     assert service.processes(9) is None
     assert service.kill(0, 77) == (True, "process terminated")
     assert manager.killed == [(0, 77)]
+
+
+def test_telemetry_refreshes_gpu_collectors_every_tick(tmp_path):
+    class CountingCollector:
+        vendor = "fake"
+
+        def __init__(self):
+            self.calls = 0
+
+        def collect(self):
+            self.calls += 1
+            return [GpuSample(index=0, name="Fake GPU", vendor="fake",
+                              util_pct=float(self.calls) * 10.0,
+                              mem_used_mib=100.0, mem_total_mib=1000.0)]
+
+    collector = CountingCollector()
+    service = _service(tmp_path, [], gpu_manager=GPUManager([collector]))
+    first = service.sample_once()
+    second = service.sample_once()
+
+    assert collector.calls == 2
+    assert first["gpus"][0]["util_pct"] == 10.0
+    assert second["gpus"][0]["util_pct"] == 20.0
 
 
 def test_gpu_manager_reports_a_broken_collector_without_a_phantom_gpu():

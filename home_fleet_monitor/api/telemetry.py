@@ -97,7 +97,8 @@ class TelemetryService:
         system: SystemSample
         system, counters = self._system_collect(previous)
         self._counters = counters or {}
-        gpus = self.gpu_manager.gpus()
+        # Refresh every tick. ``gpus()`` alone only collects once per process.
+        gpus = self.gpu_manager.refresh()
         models: list[dict[str, Any]] = []
         if self._model_provider is not None:
             try:

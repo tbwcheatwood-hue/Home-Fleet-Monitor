@@ -172,6 +172,38 @@ def test_query_returns_one_series_per_gpu(db):
     assert series[0]["points"][0]["ts"] == START
 
 
+def test_multi_gpu_bucket_uses_every_second(db):
+    store, clock = db
+    three_gpus = [gpu(0), gpu(1), gpu(2)]
+    for cpu in range(10):
+        store.feed(snapshot(cpu=float(cpu), gpus=three_gpus))
+        clock.advance(1)
+
+    assert store.stats()["rows_10s"] == 3
+    assert store.stats()["pending_samples"] == 0
+    point = store.query("15m")["points"][0]
+    assert point["cpu_pct"] == pytest.approx(4.5)
+    assert len(store.query("15m")["series"]) == 3
+
+
+def test_partial_flush_merges_into_the_same_bucket(db):
+    store, clock = db
+    three_gpus = [gpu(0), gpu(1), gpu(2)]
+    for cpu in range(5):
+        store.feed(snapshot(cpu=float(cpu), gpus=three_gpus))
+        clock.advance(1)
+    store.flush()
+    assert store.query("15m")["points"][0]["cpu_pct"] == pytest.approx(2.0)
+
+    for cpu in range(5, 10):
+        store.feed(snapshot(cpu=float(cpu), gpus=three_gpus))
+        clock.advance(1)
+    store.flush()
+
+    assert store.stats()["rows_10s"] == 3
+    assert store.query("15m")["points"][0]["cpu_pct"] == pytest.approx(4.5)
+
+
 def test_gpu_less_node_has_no_per_gpu_series(db):
     store, clock = db
     feed_seconds(store, clock, 10, gpus=[])
