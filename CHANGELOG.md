@@ -2,6 +2,32 @@
 
 All notable changes to Home Fleet Monitor are documented in this file.
 
+## [v4.0.0] — 2026-12-11
+
+One implementation. The cockpit in `home_fleet_monitor/` is now the only
+dashboard, and the duplicated v3 code is removed.
+
+### Added
+
+- Per-GPU history series in `GET /api/v2/history` and a GPU picker in Node Detail
+- Hub and `--agent` modes with one frozen telemetry payload
+- Local SQLite history (10 s and 60 s rollups, 7–30 day retention)
+- Model Control VRAM-fit estimate, deterministic diagnostics and the AI Lab registry
+- Vendored uPlot charts, four themes and a package/CI setup
+
+### Removed
+
+- The v3 sampler, GPU, MCC, fleet, AI and diagnostics modules
+- The v3 dashboard (`templates/index.html`, `static/js/app.js`, `static/css/style.css`)
+- The 4.6 MB Plotly bundle and the `ai-lab/` companion copy
+- `--legacy` in both launchers
+
+### Changed
+
+- `run_monitor.py` is a thin shim that forwards to `home_fleet_monitor.main`
+- Old `--no-discovery` and `--debug` flags are accepted and ignored
+- Settings and history live in the user data directory, not the checkout
+
 ## [v3.3.1] — 2026-11-23
 
 Stable release of AI Diagnostics plus streaming-timeout and diagnostic-lookup

@@ -12,17 +12,17 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 echo Starting Home Fleet Monitor (Windows) ...
-echo LAN access for the other machines: edit monitor_config.json
-echo (set "host": "0.0.0.0") or run with --host 0.0.0.0
-echo (default URL http://127.0.0.1:5000 - the console below prints the exact URL if the port was busy)
+echo LAN access for the other machines: run with --host 0.0.0.0
+echo (default URL http://127.0.0.1:5000 - the console prints the exact URL if the port was busy)
 echo (press Ctrl+C in this window to stop it)
 echo.
-".venv\Scripts\python.exe" run_monitor.py
+
+".venv\Scripts\python.exe" -m home_fleet_monitor.main %*
 if errorlevel 1 (
     echo.
     echo [ERROR] The monitor exited unexpectedly. See the messages above.
     echo Common fixes: make sure no other app occupies port 5000,
-    echo or run: .venv\Scripts\python.exe run_monitor.py --port 5050
+    echo or run with --port 5050.
     echo.
     pause
 )

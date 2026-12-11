@@ -6,21 +6,23 @@ ENV/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
-# Runtime configuration – never publish machine-specific settings
+
+# Runtime state (the real copies live in HFM_DATA_DIR, not in the checkout)
 fleet.json
-ai_servers.json
-model_profiles.json
-monitor_config.json
+settings.json
 settings.local.json
-credentials.json
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 diagnostic_history.json
-diagnostic_history.json.tmp
 api_keys.txt
 secrets.yaml
 .env
 .env.*
+
 # Logs and generated data
 *.log
 logs/
@@ -30,3 +32,8 @@ tmp/
 test_output/
 .DS_Store
 Thumbs.db
+
+# Packaging artifacts
+build/
+dist/
+*.egg-info/

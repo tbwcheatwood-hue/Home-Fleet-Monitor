@@ -1,0 +1,128 @@
+{# Home Fleet Monitor — cockpit shell.
+   The JS modules own every dynamic subtree inside #view-root; this template
+   only provides the persistent chrome, the alert banner and the tab strip. #}
+{% set theme = theme|default('steel') %}
+{% set app_version = app_version|default('4.0.0') %}
+{% set machine_label = machine_label|default('this machine') %}
+{% set refresh_ms = refresh_ms|default(2000) %}
+{% set history_len = history_len|default(90) %}
+{% set mode = mode|default('hub') %}
+{% set alerts_enabled = alerts_enabled|default(true) %}
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{{ machine_label }} — Home Fleet Monitor</title>
+  <link rel="icon" type="image/png" href="/static/img/favicon.png">
+  <link rel="stylesheet" href="/static/css/cockpit.css?v={{ app_version }}">
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <script src="/static/vendor/uplot/uPlot.iife.min.js" defer></script>
+  <script>
+    window.MONITOR_CONFIG = {
+      refreshMs: {{ refresh_ms }},
+      historyLen: {{ history_len }},
+      appVersion: "{{ app_version }}",
+      machineLabel: "{{ machine_label }}",
+      theme: "{{ theme }}",
+      alertsEnabled: {{ 'true' if alerts_enabled else 'false' }}
+    };
+  </script>
+  <script type="module" src="/static/js/main.js?v={{ app_version }}"></script>
+</head>
+<body>
+  <a class="skip-link" href="#view-root">Skip to cockpit content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <h1>Home Fleet Monitor</h1>
+      <p class="brand-sub">
+        <span class="mode-chip">{{ mode }}</span>
+        <span>local only · v{{ app_version }}</span>
+      </p>
+    </div>
+
+    <div class="identity">
+      <span class="identity-host num" id="host-label">—</span>
+      <span class="identity-clock num" id="clock">—</span>
+      <span class="badge" id="conn-badge" data-state="down">connecting</span>
+    </div>
+
+    <div class="summary" aria-label="Fleet summary">
+      <div class="summary-pill">
+        <span class="summary-label">Online nodes</span>
+        <span class="summary-value num" id="sum-online">—</span>
+      </div>
+      <div class="summary-pill">
+        <span class="summary-label">VRAM used / free</span>
+        <span class="summary-value num" id="sum-vram">—</span>
+      </div>
+      <div class="summary-pill">
+        <span class="summary-label">GPU power</span>
+        <span class="summary-value num" id="sum-power">—</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="alert-badge" id="alert-badge" type="button"
+              aria-label="Active alerts" hidden>
+        <span id="alert-count" class="num">0</span>
+        <span class="alert-badge-label">alerts</span>
+      </button>
+
+      <button class="switch" id="pause-switch" type="button"
+              aria-pressed="false" data-state="live" title="Pause or resume polling (P)">
+        Live
+      </button>
+
+      <label class="theme-field" for="theme-select">
+        <span class="summary-label">Theme</span>
+        <select class="select" id="theme-select" autocomplete="off">
+          <option value="steel"{% if theme == 'steel' %} selected{% endif %}>Machined Steel</option>
+          <option value="avionics"{% if theme == 'avionics' %} selected{% endif %}>Avionics Phosphor</option>
+          <option value="carbon"{% if theme == 'carbon' %} selected{% endif %}>Pit-Wall Carbon</option>
+          <option value="cic"{% if theme == 'cic' %} selected{% endif %}>Midnight CIC</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <nav class="view-tabs" role="tablist" aria-label="Cockpit views">
+    <button class="view-tab" type="button" role="tab" data-view="fleet"
+            aria-selected="true"><span class="tab-key">1</span>Fleet Matrix</button>
+    <button class="view-tab" type="button" role="tab" data-view="node"
+            aria-selected="false"><span class="tab-key">2</span>Node Detail</button>
+    <button class="view-tab" type="button" role="tab" data-view="mcc"
+            aria-selected="false"><span class="tab-key">3</span>Model Control</button>
+    <button class="view-tab" type="button" role="tab" data-view="diagnostics"
+            aria-selected="false"><span class="tab-key">4</span>Diagnostics</button>
+    <button class="view-tab" type="button" role="tab" data-view="ailab"
+            aria-selected="false"><span class="tab-key">5</span>AI Lab</button>
+  </nav>
+
+  <div class="alert-banner" id="alert-banner" role="status" aria-live="polite" hidden>
+    <span class="alert-dot" aria-hidden="true"></span>
+    <p class="alert-text" id="alert-text">—</p>
+    <div class="alert-actions">
+      <button class="btn btn-quiet" id="alert-mute" type="button"
+              aria-pressed="false" title="Mute the alert chime">Mute</button>
+      <button class="btn btn-quiet" id="alert-dismiss" type="button"
+              title="Dismiss this alert">Dismiss</button>
+    </div>
+  </div>
+
+  <main id="view-root" tabindex="-1">
+    <noscript>
+      <p class="empty-state">Home Fleet Monitor needs JavaScript for its cockpit.
+        The raw telemetry is still available at /api/v2/telemetry.</p>
+    </noscript>
+    <p class="empty-state" data-role="boot">Connecting to the local monitor…</p>
+  </main>
+
+  <footer class="app-footer">
+    <span>Local only — no cloud, no external service, no telemetry upload.</span>
+    <span class="muted num">v{{ app_version }} · {{ mode }} mode</span>
+  </footer>
+</body>
+</html>

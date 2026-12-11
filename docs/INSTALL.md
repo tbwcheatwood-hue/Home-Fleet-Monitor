@@ -1,22 +1,24 @@
 # Home Fleet Monitor — Installation Guide
 
-Cross-platform system + AI-server monitor for Windows 11 and Ubuntu Linux.
-No AI model, cloud service, or external telemetry is required.
+Local system, GPU and fleet dashboard for Windows 11 and Ubuntu Linux. No AI
+model, cloud service or external telemetry is required.
 
 ## System requirements
 
 | Item | Requirement |
 | --- | --- |
 | OS | Windows 11, or Ubuntu 22.04+ (other modern Linux likely works) |
-| Python | 3.10+ recommended (3.11–3.14 tested in this lab) |
-| Disk | ~50 MB application + virtualenv |
-| Network | Optional LAN binding for fleet peers on a **trusted** network |
+| Python | 3.10+ (3.11 and 3.13 run in CI) |
+| Disk | About 2 MB of source plus a virtual environment |
+| Network | Optional LAN binding for fleet peers on a trusted network |
 
 Optional tools (monitoring degrades honestly without them):
 
 - **NVIDIA:** `nvidia-smi` on PATH
-- **Intel (Linux):** `intel-gpu-tools` (`intel_gpu_top`) plus perf permissions — see [INTEL_GPU.md](INTEL_GPU.md)
-- **Linux PCI names:** `pciutils` (`lspci`)
+- **AMD:** `rocm-smi` on PATH, or readable amdgpu sysfs
+- **Intel (Linux):** `intel-gpu-tools`; utilisation also needs
+  `HFM_ENABLE_INTEL_GPU_TOP=1` and perf permissions — see
+  [INTEL_GPU.md](INTEL_GPU.md)
 
 ## Install from GitHub
 
@@ -31,28 +33,12 @@ cd Home-Fleet-Monitor
 ./setup_linux.sh
 ./start_linux.sh                          # http://127.0.0.1:5000
 ./start_linux.sh --host 0.0.0.0 --port 5000 --no-browser
+./start_linux.sh --agent --port 5001      # headless secondary node
 ```
 
-Optional systemd user or system unit (example — adjust paths/user):
-
-```ini
-[Unit]
-Description=Home Fleet Monitor
-After=network.target
-
-[Service]
-Type=simple
-User=YOUR_USER
-WorkingDirectory=/path/to/Home-Fleet-Monitor
-ExecStart=/path/to/Home-Fleet-Monitor/start_linux.sh --host 0.0.0.0 --port 5000 --no-browser
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Do **not** copy another lab’s `fleet.json` / `ai_servers.json` with private addresses into a new install. Configure peers in the UI, or start from `fleet.example.json`.
+For a systemd unit, copy `deploy/home-fleet-monitor.service`, adjust
+`WorkingDirectory`, then enable it. The example starts the hub with
+`home-fleet-monitor`; use `home-fleet-agent` for an agent node.
 
 ### Windows
 
@@ -60,48 +46,58 @@ Do **not** copy another lab’s `fleet.json` / `ai_servers.json` with private ad
 2. Extract or clone the repository.
 3. Double-click `setup_windows.bat` once.
 4. Double-click `start_monitor.bat` → `http://127.0.0.1:5000`.
-5. Optional LAN: set `"host": "0.0.0.0"` in `monitor_config.json`, or start with `--host 0.0.0.0`. Allow inbound TCP to the monitor port **from your trusted LAN** only if you intentionally want remote dashboards.
+5. Optional LAN: start with `--host 0.0.0.0`. Allow inbound TCP to the monitor
+   port from your trusted LAN only.
 
-## Configuration files (local, not in Git)
+`start_windows_silent.vbs` starts an agent node with no console window and logs
+to `%LOCALAPPDATA%\HomeFleetMonitor\agent.log`.
 
-Created next to the app at runtime:
+## Configuration and data
+
+Everything lives in the user data directory:
+
+- Linux: `~/.local/share/home-fleet-monitor/`
+- Windows: `%LOCALAPPDATA%\HomeFleetMonitor\`
+- Override: `HFM_DATA_DIR=/some/path`
 
 | File | Purpose |
 | --- | --- |
-| `monitor_config.json` | host, port, open_browser, machine_label |
-| `fleet.json` | peer monitors + `allow_control` |
-| `ai_servers.json` | optional configured AI servers |
+| `settings.json` | host, port, label, refresh interval, theme, retention, alerts |
+| `history.sqlite3` | local metric history (WAL, 10 s and 60 s rollups) |
+| `fleet.json` | peer monitors and `allow_control` |
 
-Templates: `fleet.example.json`. All three paths are gitignored.
+All runtime files are gitignored. Do not copy another install's `fleet.json`
+with private addresses into a new checkout.
 
 ## Fleet peers
 
-On each machine, open **All Machines → + Add machine** (name, host/IP, monitor port) or use **⟳ Scan LAN** (UDP 51015). Discovery is monitor-only; remote control stays off until you opt in per peer.
-
-## AI server discovery
-
-Discovery observes listening ports and AI-looking processes. It never starts, stops, loads, or unloads models unless you use an explicit control on a **configured** local server (and, for remote peers, only when `allow_control` is enabled).
-
-Supported probe families include Ollama, llama.cpp server, LM Studio, Lemonade, and generic OpenAI-compatible endpoints. Metrics that an API does not expose are shown as unavailable — never invented.
+Open the **Fleet Matrix** and press **Scan LAN**, or add peers through
+`POST /api/v2/nodes` with `{"name": "...", "host": "...", "port": 5000}`.
+Discovery uses UDP broadcast on port 51015. Peers are monitor-only until you
+enable `allow_control` for that peer.
 
 ## Updating an existing install
 
 1. Stop the running monitor (Ctrl+C or stop the service).
-2. Backup `fleet.json`, `ai_servers.json`, `monitor_config.json`.
-3. `git pull` (or copy updated source files over the install, preserving those JSON files and `.venv`).
-4. Re-run `setup_*.` only if dependencies changed.
-5. Start again and open `/healthz` — confirm `version` and rising `samples`.
+2. Back up `settings.json` and `fleet.json` from the data directory.
+3. `git pull` (or copy the updated source, keeping `.venv` and the data dir).
+4. Re-run `setup_*` only if dependencies changed.
+5. Start again and open `/healthz`; confirm the version and a rising sample
+   count.
 
 ## Uninstall
 
-1. Stop/disable any systemd unit or scheduled task.
-2. Delete the application directory (and optional `.venv`).
-3. Remove any firewall rules you added for the monitor port.
+1. Stop or disable the systemd unit or scheduled task.
+2. Delete the application directory and `.venv`.
+3. Optionally delete the data directory.
+4. Remove any firewall rule you added for the monitor port.
 
 ## Troubleshooting
 
-See the main [README.md](../README.md#troubleshooting). Common items:
+See the main [README.md](../README.md). Common items:
 
-- First seconds show `measuring…` / `sampler: 0 samples` until the first ticks complete.
-- Peer offline: peer must be running and LAN-reachable on its **monitor** port.
-- Intel GPU util missing: permissions — [INTEL_GPU.md](INTEL_GPU.md).
+- The first seconds show `—` until the first sample tick completes.
+- A peer is offline when its monitor is not running or not reachable on its
+  monitor port.
+- Intel GPU utilisation needs `intel_gpu_top` and perf permissions — see
+  [INTEL_GPU.md](INTEL_GPU.md).

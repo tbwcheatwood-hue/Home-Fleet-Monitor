@@ -1,4 +1,6 @@
-# Windows System Monitor — runtime dependencies
+# Home Fleet Monitor — runtime dependencies.
+# Runtime dependencies are also declared in pyproject.toml; this file keeps the
+# setup_linux.sh / setup_windows.bat workflow working unchanged.
 Flask>=3.0,<4.0
 psutil>=5.9.5,<8.0
 

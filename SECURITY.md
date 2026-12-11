@@ -5,5 +5,5 @@ Home Fleet Monitor is intended for trusted local networks. It is not designed to
 - Bind to `127.0.0.1` for local-only use. Enable LAN binding only on a trusted network.
 - Restrict inbound HTTP to trusted hosts or the local subnet through your firewall. Do not forward the dashboard port through your router.
 - The UI's remote-control setting is a fleet feature permission, **not** authentication for every direct HTTP endpoint.
-- Never commit `fleet.json`, `ai_servers.json`, `monitor_config.json` or real machine credentials. 
+- Never commit `fleet.json`, `settings.json`, `history.sqlite3` or real machine credentials. Runtime data belongs in `HFM_DATA_DIR`, outside the checkout.
 - Report security concerns privately to the repository maintainer rather than publishing exploit details in an issue.
