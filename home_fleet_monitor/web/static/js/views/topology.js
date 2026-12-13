@@ -10,11 +10,16 @@ let root = null;
 let ctxRef = null;
 let graph = { devices: [], links: [], facets: {}, hidden: 0 };
 let filters = { subnet: "", vlan: "", site: "", connection: "" };
+let layers = { physical: true, tailscale: true, ai: true, hypervisor: true };
+let presets = [];
 let selectedId = null;
 let view = { x: 24, y: 16, k: 1 };
 let pointer = null;
 let timer = null;
-let settings = { lan: false, docker: false, proxmox: false, iot: false, probes: true, mcp_enabled: false };
+let settings = {
+  lan: false, docker: false, proxmox: false, iot: false, tailscale: false, ai: false,
+  probes: true, mcp_enabled: false,
+};
 
 export function render(el, ctx) {
   root = el;
@@ -31,6 +36,8 @@ export function render(el, ctx) {
         <button class="btn btn-quiet" type="button" data-scan="docker">Docker</button>
         <button class="btn btn-quiet" type="button" data-scan="proxmox">Proxmox</button>
         <button class="btn btn-quiet" type="button" data-scan="iot">IoT</button>
+        <button class="btn btn-quiet" type="button" data-scan="tailscale">Tailscale</button>
+        <button class="btn btn-quiet" type="button" data-scan="ai">Local AI</button>
       </div>
     </header>
     <p class="panel-sub" data-role="scan-note"></p>
@@ -42,6 +49,10 @@ export function render(el, ctx) {
       <button class="btn btn-quiet" type="button" data-action="zoom-in">Zoom in</button>
       <button class="btn btn-quiet" type="button" data-action="zoom-out">Zoom out</button>
       <button class="btn btn-quiet" type="button" data-action="zoom-reset">Reset</button>
+      <label class="check-row"><input type="checkbox" data-layer="physical" checked> LAN</label>
+      <label class="check-row"><input type="checkbox" data-layer="tailscale" checked> Tailscale</label>
+      <label class="check-row"><input type="checkbox" data-layer="ai" checked> Local AI</label>
+      <label class="check-row"><input type="checkbox" data-layer="hypervisor" checked> Hypervisor</label>
     </div>
     <div class="topo-layout">
       <aside class="panel topo-side">
@@ -50,6 +61,8 @@ export function render(el, ctx) {
         <label class="check-row"><input type="checkbox" data-setting="docker"> Docker import</label>
         <label class="check-row"><input type="checkbox" data-setting="proxmox"> Proxmox import</label>
         <label class="check-row"><input type="checkbox" data-setting="iot"> IoT bridges</label>
+        <label class="check-row"><input type="checkbox" data-setting="tailscale"> Tailscale mesh</label>
+        <label class="check-row"><input type="checkbox" data-setting="ai"> Local AI probe</label>
         <label class="check-row"><input type="checkbox" data-setting="probes"> Ping / port / health</label>
         <label class="check-row"><input type="checkbox" data-setting="mcp_enabled"> MCP on loopback</label>
         <p class="panel-sub" data-role="importer-note"></p>
@@ -80,6 +93,12 @@ export function render(el, ctx) {
     view = { x: 24, y: 16, k: 1 };
     paint();
   });
+  el.querySelectorAll("[data-layer]").forEach((input) => {
+    input.addEventListener("change", () => {
+      layers[input.dataset.layer] = input.checked;
+      paint();
+    });
+  });
   el.querySelector('[data-action="add-device"]').addEventListener("click", addDevice);
   el.querySelectorAll("[data-setting]").forEach((input) => {
     input.addEventListener("change", () => saveSetting(input));
@@ -92,6 +111,7 @@ export function render(el, ctx) {
   svg.addEventListener("wheel", onWheel, { passive: false });
 
   loadSettings();
+  loadPresets();
   refresh();
   timer = setInterval(refresh, 8000);
 }
@@ -157,6 +177,7 @@ async function loadSettings() {
         importers.proxmox_configured ? "Proxmox token configured" : "Proxmox token not set",
         importers.zigbee_configured ? "Zigbee bridge set" : "Zigbee bridge not set",
         importers.zwave_configured ? "Z-Wave bridge set" : "Z-Wave bridge not set",
+        importers.tailscale_cli ? "Tailscale CLI found" : "Tailscale CLI not installed",
         mcp.enabled ? "MCP enabled on /mcp" : "MCP off",
       ];
       host.textContent = bits.join(" · ");
@@ -220,8 +241,32 @@ function visibleDevices() {
     if (filters.vlan && device.vlan !== filters.vlan) return false;
     if (filters.site && device.site !== filters.site) return false;
     if (filters.connection && device.connection !== filters.connection) return false;
-    return true;
+    const owned = deviceLayers(device);
+    return [...owned].some((name) => layers[name] !== false);
   });
+}
+
+function deviceLayers(device) {
+  const owned = new Set(["physical"]);
+  const meta = device.meta || {};
+  const tailscale = meta.tailscale;
+  if (device.connection === "tailscale" || tailscale) owned.add("tailscale");
+  if (meta.layer === "ai" || aiLive(device)) owned.add("ai");
+  if (meta.layer === "hypervisor" || ["vm", "lxc", "proxmox", "docker"].includes(device.kind)
+      || ["docker", "proxmox"].includes(device.source)) {
+    owned.add("hypervisor");
+  }
+  if (device.connection === "tailscale" && !device.fleet_node_id && !(device.ip && !String(device.ip).startsWith("100."))) {
+    owned.delete("physical");
+  }
+  return owned;
+}
+
+function aiLive(device) {
+  const ai = device.meta && device.meta.ai;
+  if (!ai) return false;
+  if (["lmstudio", "ollama", "comfyui"].some((name) => ai[name] && ai[name].ok)) return true;
+  return (ai.custom || []).some((row) => row && row.ok);
 }
 
 function fillFilters() {
@@ -260,12 +305,15 @@ function paintCanvas() {
   const devices = visibleDevices();
   const ids = new Set(devices.map((device) => device.id));
   const index = new Map(devices.map((device, i) => [device.id, i]));
-  const links = (graph.links || []).filter((link) => ids.has(link.src_id) && ids.has(link.dst_id));
+  const links = (graph.links || []).filter((link) => ids.has(link.src_id) && ids.has(link.dst_id) && linkVisible(link));
   const lines = links.map((link) => {
     const a = center(devices, index, link.src_id);
     const b = center(devices, index, link.dst_id);
-    const dash = link.kind === "virtual" ? ' stroke-dasharray="4 3"' : "";
-    return `<line data-link="${esc(link.id)}" data-src="${esc(link.src_id)}" data-dst="${esc(link.dst_id)}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${linkColor(link.kind)}" stroke-width="1.5"${dash}></line>`;
+    const style = linkStyle(link.kind);
+    const label = link.label
+      ? `<text class="topo-link-label" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 4}">${esc(link.label)}</text>`
+      : "";
+    return `<line data-link="${esc(link.id)}" data-src="${esc(link.src_id)}" data-dst="${esc(link.dst_id)}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${style.color}" stroke-width="1.5" stroke-dasharray="${style.dash}"></line>${label}`;
   }).join("");
   const nodes = devices.map((device, i) => nodeMarkup(device, place(device, i))).join("");
   svg.innerHTML = `
@@ -291,7 +339,7 @@ function nodeMarkup(device, at) {
       <rect class="topo-node-shape" width="${NODE_W}" height="${NODE_H}" rx="4"></rect>
       <circle class="topo-status" cx="16" cy="18" r="5" fill="${statusColor(device.status)}"></circle>
       <text class="topo-node-name" x="28" y="22">${esc(trim(device.name, 18))}</text>
-      <text class="topo-node-meta" x="12" y="44">${esc(device.kind || "device")} · ${esc(device.connection || "lan")}</text>
+      <text class="topo-node-meta" x="12" y="44">${esc(device.kind || "device")} · ${esc(device.connection || "lan")}${aiBadge(device) ? ` · ${esc(aiBadge(device))}` : ""}</text>
       <text class="topo-node-meta" x="12" y="62">${esc(device.ip || device.hostname || "no address")}</text>
       <text class="topo-node-meta" x="12" y="80">${esc(latency)} · ${esc(trim(alert, 22))}</text>
       <rect class="topo-lock" data-lock="${esc(device.id)}" x="${NODE_W - 28}" y="8" width="18" height="16" rx="2"></rect>
@@ -322,6 +370,7 @@ function paintDrawer() {
     <p class="panel-sub" data-role="drawer-alert">${esc(device.alert || "No active alert")}</p>
     ${device.fleet ? `<p class="panel-sub">Fleet CPU ${esc(num(fleet.cpu_pct))}% · RAM ${esc(num(fleet.ram_pct))}% · ${esc(fleet.gpu_count || 0)} GPU · ${esc(num(fleet.temp_c))} °C</p>` : ""}
     <p class="panel-sub">Probe ${esc((device.probe && device.probe.detail) || "no probe yet")}</p>
+    ${overlayText(device)}
     <dl class="topo-facts">
       <div><dt>IP</dt><dd>${esc(device.ip || "—")}</dd></div>
       <div><dt>MAC</dt><dd>${esc(device.mac || "—")}</dd></div>
@@ -336,6 +385,23 @@ function paintDrawer() {
         ${["lan", "tailscale", "vpn", "virtual"].map((value) => `<option value="${value}"${device.connection === value ? " selected" : ""}>${value}</option>`).join("")}
       </select>
     </label>
+    <label class="field-label">Preset
+      <select class="select" data-role="preset-pick">
+        <option value="">Choose a preset</option>
+        ${presets.map((preset) => `<option value="${esc(preset.id)}">${esc(preset.name)}</option>`).join("")}
+      </select>
+    </label>
+    <div class="topo-actions">
+      <button class="btn btn-quiet" type="button" data-action="apply-preset">Apply preset</button>
+      <button class="btn btn-quiet" type="button" data-action="save-preset">Save as preset</button>
+    </div>
+    <label class="field-label">AI dependency
+      <select class="select" data-role="link-target">
+        <option value="">Link to…</option>
+        ${(graph.devices || []).filter((item) => item.id !== device.id).map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join("")}
+      </select>
+    </label>
+    <button class="btn btn-quiet" type="button" data-action="link-ai">Draw AI link</button>
     <div class="topo-actions">
       <button class="btn" type="button" data-action="save-meta">Save details</button>
       <button class="btn btn-quiet" type="button" data-action="toggle-lock">${device.locked ? "Unlock" : "Lock"}</button>
@@ -355,6 +421,9 @@ function paintDrawer() {
     paint();
   });
   drawer.querySelector('[data-action="save-meta"]').addEventListener("click", saveMeta);
+  drawer.querySelector('[data-action="apply-preset"]').addEventListener("click", () => applyPreset(device.id));
+  drawer.querySelector('[data-action="save-preset"]').addEventListener("click", () => savePreset(device.id));
+  drawer.querySelector('[data-action="link-ai"]').addEventListener("click", () => linkAi(device.id));
   drawer.querySelector('[data-action="toggle-lock"]').addEventListener("click", () => toggleLock(device.id));
   const openNode = drawer.querySelector('[data-action="open-node"]');
   if (openNode && ctxRef) openNode.addEventListener("click", () => ctxRef.navigate("node", device.fleet_node_id));
@@ -597,10 +666,113 @@ function statusColor(status) {
 }
 
 function linkColor(kind) {
-  if (kind === "tailscale") return "var(--state-ok)";
-  if (kind === "vpn") return "var(--state-warn)";
-  if (kind === "virtual") return "var(--text-muted)";
-  return "var(--accent-primary)";
+  return linkStyle(kind).color;
+}
+
+function linkStyle(kind) {
+  if (kind === "ts-direct" || kind === "tailscale") return { color: "var(--state-ok)", dash: "none" };
+  if (kind === "ts-peer-relay") return { color: "var(--accent-primary)", dash: "7 4" };
+  if (kind === "ts-derp") return { color: "var(--state-warn)", dash: "1 4" };
+  if (kind === "ai") return { color: "var(--state-warn)", dash: "2 3" };
+  if (kind === "vpn") return { color: "var(--state-warn)", dash: "none" };
+  if (kind === "virtual") return { color: "var(--text-muted)", dash: "4 3" };
+  return { color: "var(--accent-primary)", dash: "none" };
+}
+
+function linkVisible(link) {
+  if (link.kind === "ts-direct" || link.kind === "ts-peer-relay" || link.kind === "ts-derp" || link.kind === "tailscale") {
+    return layers.tailscale !== false;
+  }
+  if (link.kind === "ai") return layers.ai !== false;
+  if (link.kind === "virtual") return layers.hypervisor !== false;
+  return layers.physical !== false;
+}
+
+function aiBadge(device) {
+  const ai = device.meta && device.meta.ai;
+  if (!ai) return device.meta && device.meta.badge ? device.meta.badge : "";
+  const bits = [];
+  if (ai.lmstudio && ai.lmstudio.ok) bits.push("LM");
+  if (ai.ollama && ai.ollama.ok) bits.push("Ol");
+  if (ai.comfyui && ai.comfyui.ok) bits.push("Cf");
+  if ((ai.custom || []).some((row) => row && row.ok)) bits.push("MCP");
+  if (!bits.length && device.meta.badge) return device.meta.badge;
+  return bits.join(" ");
+}
+
+function overlayText(device) {
+  const lines = [];
+  const tailscale = device.meta && device.meta.tailscale;
+  if (tailscale) {
+    const roles = (tailscale.roles || []).join(", ");
+    lines.push(`Tailscale ${tailscale.ip || "—"} · ${tailscale.state || "unknown"} · ${tailscale.edge || "no edge"}${roles ? ` · ${roles}` : ""}`);
+  }
+  const ai = device.meta && device.meta.ai;
+  if (ai) {
+    ["lmstudio", "ollama", "comfyui"].forEach((name) => {
+      const block = ai[name];
+      if (!block) return;
+      const models = (block.models || []).slice(0, 3).join(", ");
+      lines.push(`${name} ${block.ok ? "up" : "down"}${models ? ` · ${models}` : ""}`);
+    });
+  }
+  if (!lines.length) return "";
+  return `<p class="panel-sub">${esc(lines.join(" · "))}</p>`;
+}
+
+async function loadPresets() {
+  try {
+    const payload = await apiGet("/api/v2/topology/presets");
+    presets = (payload && payload.presets) || [];
+    if (selectedId) paint();
+  } catch (_err) {
+    presets = [];
+  }
+}
+
+async function applyPreset(deviceId) {
+  const select = root && root.querySelector("[data-role=preset-pick]");
+  const presetId = select ? select.value : "";
+  if (!presetId) {
+    note("Choose a preset first");
+    return;
+  }
+  try {
+    await apiPost(`/api/v2/topology/devices/${encodeURIComponent(deviceId)}/apply-preset`, { preset_id: presetId });
+    note("Preset applied");
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not apply that preset");
+  }
+}
+
+async function savePreset(deviceId) {
+  const device = (graph.devices || []).find((item) => item.id === deviceId);
+  const name = window.prompt("Preset name", device ? `${device.name} preset` : "Custom preset");
+  if (!name) return;
+  try {
+    await apiPost(`/api/v2/topology/devices/${encodeURIComponent(deviceId)}/save-preset`, { name });
+    note("Preset saved");
+    await loadPresets();
+  } catch (err) {
+    note(err.message || "Could not save that preset");
+  }
+}
+
+async function linkAi(deviceId) {
+  const select = root && root.querySelector("[data-role=link-target]");
+  const dst = select ? select.value : "";
+  if (!dst) {
+    note("Choose a device to link");
+    return;
+  }
+  try {
+    await apiPost("/api/v2/topology/links", { src_id: deviceId, dst_id: dst, kind: "ai", label: "depends" });
+    note("AI link saved");
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not draw that link");
+  }
 }
 
 function latencyText(device) {

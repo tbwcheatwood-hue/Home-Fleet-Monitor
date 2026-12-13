@@ -1303,7 +1303,13 @@ table.fit-table-inner {
 .cable-row { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; }
 .cable-swatch { width: 10px; height: 10px; border: 1px solid var(--border-strong); flex: 0 0 auto; }
 
+.topo-link-label { fill: var(--text-muted); font-size: 10px; }
+.preset-layout { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.preset-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.preset-list li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.preset-catalog { margin-top: var(--space-3); }
+
 @media (max-width: 1100px) {
-  .topo-layout, .rack-layout { grid-template-columns: 1fr; }
+  .topo-layout, .rack-layout, .preset-layout { grid-template-columns: 1fr; }
   .topo-stage { height: 56vh; }
 }

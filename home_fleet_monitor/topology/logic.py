@@ -17,6 +17,7 @@ PROBE_NETS = SCAN_NETS + (ipaddress.ip_network("100.64.0.0/10"),)
 TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 
 CONNECTIONS = ("lan", "tailscale", "vpn", "virtual")
+LINK_KINDS = CONNECTIONS + ("ts-direct", "ts-peer-relay", "ts-derp", "ai")
 KINDS = (
     "unknown", "endpoint", "host", "server", "iot", "docker", "proxmox",
     "vm", "lxc", "switch", "router", "patch_panel", "ups", "pdu", "modem", "nas",
@@ -131,6 +132,11 @@ def is_scan_host(value: Any) -> bool:
     if addr.is_multicast or addr.is_unspecified or addr.is_reserved:
         return False
     return any(addr in net for net in SCAN_NETS)
+
+
+def is_tailscale_ip(value: Any) -> bool:
+    addr = _addr(value)
+    return bool(addr is not None and addr in TAILSCALE_NET)
 
 
 def guess_connection(value: Any) -> str:
@@ -385,6 +391,9 @@ def blank_device(**fields: Any) -> dict[str, Any]:
     return row
 
 
+_NESTED_META = {"tailscale", "ai"}
+
+
 def scrub_meta(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
@@ -400,9 +409,43 @@ def scrub_meta(value: Any) -> dict[str, Any]:
             out[name] = item if not isinstance(item, str) else text
         elif isinstance(item, bool):
             out[name] = item
+        elif isinstance(item, dict) and name in _NESTED_META:
+            out[name] = _scrub_nested(item, depth=0)
         if len(out) >= 24:
             break
     return out
+
+
+def _scrub_nested(value: Any, depth: int) -> Any:
+    if depth > 3:
+        return None
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value[:200]
+        if any(part in text.lower() for part in ("token=", "bearer ")):
+            return ""
+        return text
+    if isinstance(value, list):
+        items = []
+        for item in value[:16]:
+            cleaned = _scrub_nested(item, depth + 1)
+            if cleaned not in (None, ""):
+                items.append(cleaned)
+        return items
+    if isinstance(value, dict):
+        out = {}
+        for key, item in list(value.items())[:24]:
+            name = str(key)[:40]
+            if any(part in name.lower() for part in _SECRET_PARTS):
+                continue
+            cleaned = _scrub_nested(item, depth + 1)
+            if cleaned is not None:
+                out[name] = cleaned
+        return out
+    return None
 
 
 def scrub_text(text: str, secret: str) -> str:
@@ -432,13 +475,30 @@ def match_device(devices: list[dict], observed: dict) -> dict | None:
         if len(hits) > 1:
             protected = [device for device in hits if flag(device, "protected")]
             return (protected or hits)[0]
+    ts_ip = ip if is_tailscale_ip(ip) else _tailscale_ip(observed)
+    if ts_ip:
+        for device in devices:
+            if device.get("ip") == ts_ip or _tailscale_ip(device) == ts_ip:
+                return device
     if hostname and hostname not in {"localhost", "localhost.localdomain"}:
         hits = [device for device in devices
                 if str(device.get("hostname") or "").lower() == hostname
                 and not is_loopback(device.get("ip"))]
         if len(hits) == 1:
             return hits[0]
+        tailscale = str(observed.get("source") or "") == "tailscale"
+        if tailscale:
+            named = [device for device in devices
+                     if str(device.get("hostname") or "").lower() == hostname]
+            if len(named) == 1:
+                return named[0]
     return None
+
+
+def _tailscale_ip(device: dict) -> str:
+    meta = device.get("meta") if isinstance(device.get("meta"), dict) else {}
+    block = meta.get("tailscale") if isinstance(meta.get("tailscale"), dict) else {}
+    return norm_ip(block.get("ip")) if block else ""
 
 
 def match_fleet(devices: list[dict], node: dict) -> dict | None:
@@ -473,6 +533,13 @@ def _fill_empty(row: dict, observed: dict, keys: tuple[str, ...]) -> None:
     for key in keys:
         if row.get(key) in (None, "") and observed.get(key) not in (None, ""):
             row[key] = observed[key]
+
+
+def _keep_ping(row: dict, observed: dict) -> bool:
+    meta = observed.get("meta") if isinstance(observed.get("meta"), dict) else {}
+    if not isinstance(meta.get("tailscale"), dict) and not isinstance(meta.get("ai"), dict):
+        return False
+    return str(row.get("probe_detail") or "").startswith("ping=")
 
 
 def _apply_probe_fields(row: dict, observed: dict) -> None:
@@ -528,8 +595,13 @@ def merge_row(existing: dict | None, observed: dict) -> tuple[dict, str]:
     if flag(existing, "hidden"):
         _fill_empty(row, obs, ("mac", "vendor", "model"))
         row["ports"] = merge_ports(row.get("ports"), obs.get("ports"))
+        extra = scrub_meta(obs.get("meta") or {})
+        for key in ("tailscale", "ai"):
+            if isinstance(extra.get(key), dict):
+                row["meta"][key] = extra[key]
         row["hidden"] = 1
-        _apply_probe_fields(row, obs)
+        if not _keep_ping(row, obs):
+            _apply_probe_fields(row, obs)
         return row, "kept"
 
     if flag(existing, "protected"):
@@ -546,8 +618,12 @@ def merge_row(existing: dict | None, observed: dict) -> tuple[dict, str]:
         row["ports"] = merge_ports(row.get("ports"), obs.get("ports"))
         extra = scrub_meta(obs.get("meta") or {})
         for key, value in extra.items():
-            row["meta"].setdefault(key, value)
-        _apply_probe_fields(row, obs)
+            if key in {"tailscale", "ai"} and isinstance(value, dict):
+                row["meta"][key] = value
+            else:
+                row["meta"].setdefault(key, value)
+        if not _keep_ping(row, obs):
+            _apply_probe_fields(row, obs)
         row["protected"] = 1
         row["hidden"] = 1 if flag(existing, "hidden") else 0
         return row, "attached"
@@ -567,7 +643,8 @@ def merge_row(existing: dict | None, observed: dict) -> tuple[dict, str]:
     row["meta"].update(scrub_meta(obs.get("meta") or {}))
     if not row.get("source"):
         row["source"] = obs.get("source") or row.get("source") or "lan"
-    _apply_probe_fields(row, obs)
+    if not _keep_ping(row, obs):
+        _apply_probe_fields(row, obs)
     if row.get("pos_x") is None and obs.get("pos_x") is not None:
         row["pos_x"] = obs.get("pos_x")
         row["pos_y"] = obs.get("pos_y")
@@ -943,48 +1020,222 @@ def parse_iot_payload(payload: Any, source: str) -> dict[str, Any]:
             "message": f"{len(devices)} {origin} devices"}
 
 
+def _usable_ts(device: dict[str, Any]) -> bool:
+    return bool(device.get("ip") or device.get("hostname") or device.get("id") == "ts-self")
+
+
 def parse_tailscale(payload: Any) -> list[dict[str, Any]]:
+    """Peer list only. ``parse_tailscale_mesh`` adds this node and the edge kinds."""
+    rows = _ts_rows(payload, include_self=False)
+    names = _relay_names(rows)
+    devices = [_ts_device(row, names) for row in rows]
+    return [device for device in devices if device.get("ip") or device.get("hostname")]
+
+
+def parse_tailscale_mesh(payload: Any) -> dict[str, Any]:
+    peers = _ts_rows(payload, include_self=False)
+    self_row = _ts_self(payload)
+    names = _relay_names(peers)
+    devices: list[dict[str, Any]] = []
+    if self_row:
+        devices.append(_ts_device(self_row, names, self_node=True))
+    peer_devices = []
+    for row in peers:
+        device = _ts_device(row, names)
+        if not device.get("ip") and not device.get("hostname"):
+            continue
+        kind, label = classify_ts_edge(row)
+        block = device["meta"]["tailscale"]
+        block["edge"] = kind.removeprefix("ts-")
+        if label and kind == "ts-derp":
+            block["derp"] = label
+        if label and kind == "ts-peer-relay":
+            block["relay"] = label
+        device["_edge"] = (kind, label)
+        peer_devices.append(device)
+    devices.extend(peer_devices)
+    self_id = devices[0]["id"] if self_row and devices else "ts-self"
+    links = []
+    for device in peer_devices:
+        kind, label = device.pop("_edge")
+        links.append({
+            "src_id": self_id,
+            "dst_id": device["id"],
+            "kind": kind,
+            "label": label,
+        })
+    return {"devices": [device for device in devices if _usable_ts(device)], "links": links}
+
+
+def parse_tailscale_api(payload: Any) -> list[dict[str, Any]]:
+    """Devices from the Tailscale admin API. Edge type stays blank without status JSON."""
+    rows = payload.get("devices") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    devices = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        routes = row.get("advertisedRoutes") or row.get("enabledRoutes") or []
+        if not isinstance(routes, list):
+            routes = []
+        exit_node = any(str(item).startswith(("0.0.0.0/0", "::/0")) for item in routes)
+        cooked = {
+            "HostName": row.get("hostname") or row.get("name"),
+            "DNSName": row.get("name") or "",
+            "OS": row.get("os") or "",
+            "TailscaleIPs": row.get("addresses") or [],
+            "Tags": row.get("tags") or [],
+            "Online": row.get("connectedToControl") if "connectedToControl" in row else row.get("online"),
+            "PrimaryRoutes": [item for item in routes if not str(item).startswith(("0.0.0.0/0", "::/0"))],
+            "ExitNode": exit_node or bool(row.get("exitNode")),
+        }
+        device = _ts_device(cooked, set())
+        if device.get("ip") or device.get("hostname"):
+            device["meta"]["tailscale"]["edge"] = ""
+            devices.append(device)
+    return devices
+
+
+def classify_ts_edge(row: dict) -> tuple[str, str]:
+    """Map one peer to a direct, peer-relay, or DERP edge."""
+    cur = str(row.get("CurAddr") or row.get("cur_addr") or "").strip()
+    active = row.get("Active")
+    if active is None:
+        active = row.get("active")
+    peer_relay = str(row.get("PeerRelay") or row.get("peer_relay") or "").strip()
+    relay = str(row.get("Relay") or row.get("relay") or "").strip()
+    if cur and active is not False:
+        return "ts-direct", ""
+    if peer_relay:
+        return "ts-peer-relay", peer_relay.split(".")[0][:24]
+    if relay:
+        return "ts-derp", relay[:24]
+    if cur:
+        return "ts-direct", ""
+    return "ts-derp", relay[:24]
+
+
+def _ts_rows(payload: Any, *, include_self: bool) -> list[dict]:
     if not isinstance(payload, dict):
         return []
     peers = payload.get("Peer") or payload.get("peers") or {}
     if isinstance(peers, dict):
-        rows = list(peers.values())
+        rows = [row for row in peers.values() if isinstance(row, dict)]
     elif isinstance(peers, list):
-        rows = peers
+        rows = [row for row in peers if isinstance(row, dict)]
     else:
-        return []
-    devices: list[dict[str, Any]] = []
+        rows = []
+    if include_self:
+        self_row = _ts_self(payload)
+        if self_row:
+            return [self_row, *rows]
+    return rows
+
+
+def _ts_self(payload: Any) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    row = payload.get("Self") or payload.get("self")
+    return row if isinstance(row, dict) else None
+
+
+def _relay_names(rows: list[dict]) -> set[str]:
+    names: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict):
+        relay = str(row.get("PeerRelay") or row.get("peer_relay") or "").strip().lower()
+        if not relay:
             continue
-        ips = row.get("TailscaleIPs") or row.get("tailscale_ips") or []
-        ip = ""
-        if isinstance(ips, list):
-            for candidate in ips:
-                if norm_ip(candidate) and ":" not in str(candidate):
-                    ip = norm_ip(candidate)
-                    break
-        hostname = str(row.get("HostName") or row.get("hostname") or row.get("DNSName") or "")
-        hostname = hostname.split(".")[0]
-        if not ip and not hostname:
-            continue
-        online = row.get("Online")
-        if online is None:
-            online = row.get("online")
-        devices.append({
-            "id": f"ts-{slug(hostname or ip)}",
-            "name": hostname or ip,
-            "kind": "host",
-            "source": "tailscale",
-            "connection": "tailscale",
-            "ip": ip,
-            "hostname": hostname[:80],
-            "os_name": str(row.get("OS") or row.get("os") or "")[:40],
-            "subnet": guess_subnet(ip),
-            "probe_status": "online" if online is True else ("offline" if online is False else ""),
-            "meta": {"relay": str(row.get("Relay") or "")[:24]},
-        })
-    return devices
+        names.add(relay)
+        names.add(relay.split(".")[0])
+    return names
+
+
+def _ts_state(row: dict) -> str:
+    online = row.get("Online")
+    if online is None:
+        online = row.get("online")
+    active = row.get("Active")
+    if active is None:
+        active = row.get("active")
+    if online is False:
+        return "offline"
+    if online is True and active is False:
+        return "idle"
+    if online is True:
+        return "online"
+    return "unknown"
+
+
+def _ts_roles(row: dict, relay_names: set[str]) -> list[str]:
+    roles: list[str] = []
+    if row.get("ExitNode") or row.get("exit_node"):
+        roles.append("exit-node")
+    routes = row.get("PrimaryRoutes") or row.get("primary_routes") or []
+    if isinstance(routes, list) and any(str(item).strip() for item in routes):
+        roles.append("subnet-router")
+    host = str(row.get("HostName") or row.get("hostname") or "").split(".")[0].lower()
+    dns = str(row.get("DNSName") or row.get("dns_name") or "").lower().rstrip(".")
+    if host and (host in relay_names or dns in relay_names):
+        roles.append("peer-relay")
+    return roles
+
+
+def _ts_ip(row: dict) -> str:
+    ips = row.get("TailscaleIPs") or row.get("tailscale_ips") or row.get("addresses") or []
+    if isinstance(ips, str):
+        ips = [ips]
+    if not isinstance(ips, list):
+        return ""
+    for candidate in ips:
+        text = str(candidate).split("/")[0]
+        if norm_ip(text) and ":" not in text and is_tailscale_ip(text):
+            return norm_ip(text)
+    return ""
+
+
+def _ts_device(row: dict, relay_names: set[str], *, self_node: bool = False) -> dict[str, Any]:
+    ip = _ts_ip(row)
+    dns = str(row.get("DNSName") or row.get("dns_name") or "").strip().rstrip(".")
+    hostname = str(row.get("HostName") or row.get("hostname") or dns or "")
+    hostname = hostname.split(".")[0]
+    state = _ts_state(row)
+    kind, _label = classify_ts_edge(row)
+    tags = row.get("Tags") or row.get("tags") or []
+    if not isinstance(tags, list):
+        tags = []
+    routes = row.get("PrimaryRoutes") or row.get("primary_routes") or []
+    if not isinstance(routes, list):
+        routes = []
+    probe = {"online": "online", "idle": "degraded", "offline": "offline"}.get(state, "")
+    device_id = "ts-self" if self_node else f"ts-{slug(hostname or ip)}"
+    return {
+        "id": device_id,
+        "name": (hostname or ip or "this node")[:80],
+        "kind": "host",
+        "source": "tailscale",
+        "connection": "tailscale",
+        "ip": ip,
+        "hostname": hostname[:80],
+        "os_name": str(row.get("OS") or row.get("os") or "")[:40],
+        "subnet": guess_subnet(ip),
+        "probe_status": probe,
+        "meta": {
+            "tailscale": {
+                "ip": ip,
+                "dns": dns[:120],
+                "os": str(row.get("OS") or row.get("os") or "")[:40],
+                "tags": [str(tag)[:40] for tag in tags[:8]],
+                "state": state,
+                "online": state == "online",
+                "roles": _ts_roles(row, relay_names),
+                "routes": [str(item)[:48] for item in routes[:8]],
+                "edge": "" if self_node else kind.removeprefix("ts-"),
+                "derp": "",
+                "relay": str(row.get("Relay") or row.get("relay") or "")[:24],
+            },
+        },
+    }
 
 
 def _name_map(devices: list[dict]) -> dict[str, str]:
@@ -1019,6 +1270,43 @@ def generate_auto(device: dict, links: list[dict], mounts: list[dict],
     lines.append(f"- VLAN: {device.get('vlan') or '—'}")
     lines.append(f"- Site: {device.get('site') or '—'}")
     lines.append(f"- Connection: {device.get('connection') or 'lan'}")
+    meta = device.get("meta") if isinstance(device.get("meta"), dict) else {}
+    tailscale = meta.get("tailscale") if isinstance(meta.get("tailscale"), dict) else None
+    if tailscale:
+        lines += ["", "## Tailscale", ""]
+        lines.append(f"- IPv4: {tailscale.get('ip') or '—'}")
+        lines.append(f"- MagicDNS: {tailscale.get('dns') or '—'}")
+        lines.append(f"- State: {tailscale.get('state') or '—'}")
+        lines.append(f"- Edge: {tailscale.get('edge') or '—'}")
+        if tailscale.get("derp"):
+            lines.append(f"- DERP: {tailscale.get('derp')}")
+        if tailscale.get("relay"):
+            lines.append(f"- Relay: {tailscale.get('relay')}")
+        roles = tailscale.get("roles") or []
+        if roles:
+            lines.append("- Roles: " + ", ".join(str(role) for role in roles))
+        routes = tailscale.get("routes") or []
+        if routes:
+            lines.append("- Routes: " + ", ".join(str(route) for route in routes))
+    ai = meta.get("ai") if isinstance(meta.get("ai"), dict) else None
+    if ai:
+        lines += ["", "## AI runtimes", ""]
+        for runtime in ("lmstudio", "ollama", "comfyui"):
+            block = ai.get(runtime) if isinstance(ai.get(runtime), dict) else None
+            if not block:
+                continue
+            models = ", ".join(str(name) for name in (block.get("models") or [])[:8]) or "none"
+            extra = ""
+            if runtime == "ollama" and block.get("running"):
+                extra = "; running " + ", ".join(str(name) for name in block["running"][:4])
+            if runtime == "comfyui" and block.get("queue") is not None:
+                extra = f"; queue {block.get('queue')}"
+            flag_text = "up" if block.get("ok") else "down"
+            lines.append(f"- {runtime}: {flag_text} ({models}){extra}")
+        for custom in ai.get("custom") or []:
+            if isinstance(custom, dict):
+                lines.append(f"- custom {custom.get('name') or 'endpoint'}: "
+                             f"{'up' if custom.get('ok') else 'down'}")
     ports = device.get("ports") or []
     if ports:
         lines += ["", "## Open ports", ""]

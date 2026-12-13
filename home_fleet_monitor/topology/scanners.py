@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
 import ssl
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +20,7 @@ from urllib.parse import urlparse
 
 from .logic import (
     classify_ports,
+    guess_connection,
     guess_subnet,
     interpret_probe,
     is_probe_target,
@@ -30,8 +33,12 @@ from .logic import (
     parse_iot_payload,
     parse_proxmox_resources,
     parse_tailscale,
+    parse_tailscale_api,
+    parse_tailscale_mesh,
     slug,
 )
+
+_LOG = logging.getLogger("home_fleet_monitor.topology")
 
 _HTTP_PORTS = {80, 443, 5000, 8006, 8080, 8123, 8443, 8765}
 
@@ -349,3 +356,326 @@ def run_iot() -> dict[str, Any]:
                 "message": "Zigbee and Z-Wave bridges are not configured"}
     return {"available": True, "devices": devices, "links": [],
             "message": "; ".join(notes) or "no bridge devices"}
+
+
+def run_tailscale(runner=None, api_fetch=None) -> dict[str, Any]:
+    """Read local `tailscale status --json`, optionally supplemented by the admin API."""
+    runner = runner or _read_tailscale_status
+    try:
+        payload = runner()
+    except Exception as exc:  # noqa: BLE001 - a missing CLI is a disabled module
+        _LOG.warning("tailscale status failed: %s", type(exc).__name__)
+        payload = None
+    devices: list[dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
+    if isinstance(payload, dict):
+        mesh = parse_tailscale_mesh(payload)
+        devices = list(mesh.get("devices") or [])
+        links = list(mesh.get("links") or [])
+    try:
+        api_rows = api_fetch() if api_fetch else _tailscale_api_devices()
+    except Exception as exc:  # noqa: BLE001
+        _LOG.warning("tailscale API failed: %s", type(exc).__name__)
+        api_rows = []
+    known = {str(device.get("hostname") or "").lower() for device in devices if device.get("hostname")}
+    for row in api_rows or []:
+        host = str(row.get("hostname") or "").lower()
+        if host and host in known:
+            continue
+        devices.append(row)
+        if host:
+            known.add(host)
+    api_on = bool(os.environ.get("HFM_TAILSCALE_API_KEY", "").strip()
+                  and os.environ.get("HFM_TAILSCALE_TAILNET", "").strip())
+    if not isinstance(payload, dict) and not api_rows:
+        message = "tailscale API unavailable" if api_on else "tailscale CLI not installed"
+        return {"available": False, "devices": [], "links": [], "message": message}
+    count = max(0, len(devices) - (1 if any(device.get("id") == "ts-self" for device in devices) else 0))
+    return {"available": True, "devices": devices, "links": links,
+            "message": f"{count} tailscale peers"}
+
+
+def _read_tailscale_status() -> dict | None:
+    try:
+        proc = subprocess.run(["tailscale", "status", "--json"], capture_output=True,
+                              text=True, timeout=3.0, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        _LOG.warning("tailscale CLI unavailable: %s", type(exc).__name__)
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        _LOG.warning("tailscale status exited %s", proc.returncode)
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        _LOG.warning("tailscale status was not JSON")
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _tailscale_api_devices() -> list[dict[str, Any]]:
+    key = os.environ.get("HFM_TAILSCALE_API_KEY", "").strip()
+    tailnet = os.environ.get("HFM_TAILSCALE_TAILNET", "").strip()
+    if not key or not tailnet:
+        return []
+    if not re.fullmatch(r"[A-Za-z0-9._@:-]{1,80}", tailnet):
+        _LOG.warning("tailscale tailnet name was rejected")
+        return []
+    url = f"https://api.tailscale.com/api/v2/tailnet/{tailnet}/devices"
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/json",
+        "Authorization": f"Bearer {key}",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=4.0) as response:
+            payload = json.loads(response.read(1_000_000).decode("utf-8", "replace"))
+    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
+        _LOG.warning("tailscale API request failed: %s", type(exc).__name__)
+        return []
+    return parse_tailscale_api(payload)
+
+
+_AI_PATHS = {
+    "lmstudio": (1234, ("/api/v1/models", "/v1/models")),
+    "ollama_tags": (11434, ("/api/tags",)),
+    "ollama_ps": (11434, ("/api/ps",)),
+    "comfy_stats": (8188, ("/system_stats",)),
+    "comfy_queue": (8188, ("/queue",)),
+}
+
+
+def run_ai(devices: list[dict] | None = None, endpoints: str = "", fetch=None) -> dict[str, Any]:
+    """Ask known private addresses about LM Studio, Ollama, ComfyUI and custom endpoints."""
+    fetch = fetch or ai_get
+    observations: dict[str, dict[str, Any]] = {}
+    asked = 0
+    for device_id, ip in _ai_hosts(devices or []):
+        asked += 1
+        snapshot = _ai_snapshot(ip, fetch)
+        if not snapshot:
+            continue
+        current = observations.setdefault(device_id, {"id": device_id, "source": "ai", "meta": {"ai": {}}})
+        current["meta"]["ai"].update(snapshot)
+    for url in _custom_urls(endpoints):
+        result = _custom_probe(url, fetch)
+        if result is None:
+            continue
+        host = urlparse(url).hostname or ""
+        ip = norm_ip(host)
+        device_id = _host_device_id(devices or [], ip) or f"ai-{slug(ip or host)}"
+        current = observations.setdefault(device_id, {
+            "id": device_id,
+            "name": host or device_id,
+            "ip": ip,
+            "kind": "server",
+            "source": "ai",
+            "connection": guess_connection(ip),
+            "meta": {"ai": {}},
+        })
+        current["meta"]["ai"].setdefault("custom", [])
+        current["meta"]["ai"]["custom"].append(result)
+        if len(current["meta"]["ai"]["custom"]) > 8:
+            current["meta"]["ai"]["custom"] = current["meta"]["ai"]["custom"][:8]
+    found = [row for row in observations.values() if row.get("meta", {}).get("ai")]
+    if asked == 0 and not _custom_urls(endpoints):
+        return {"available": True, "devices": [], "links": [], "message": "no private hosts to ask"}
+    return {"available": True, "devices": found, "links": [],
+            "message": f"{len(found)} hosts answered an AI probe"}
+
+
+def _ai_hosts(devices: list[dict]) -> list[tuple[str, str]]:
+    hosts: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for device in devices:
+        if not isinstance(device, dict) or not device.get("id"):
+            continue
+        candidates = [device.get("ip")]
+        meta = device.get("meta") if isinstance(device.get("meta"), dict) else {}
+        tailscale = meta.get("tailscale") if isinstance(meta.get("tailscale"), dict) else {}
+        if tailscale.get("ip"):
+            candidates.append(tailscale.get("ip"))
+        for candidate in candidates:
+            ip = norm_ip(candidate)
+            if not ip or ip in seen or not is_probe_target(ip):
+                continue
+            seen.add(ip)
+            hosts.append((str(device["id"]), ip))
+            if len(hosts) >= 64:
+                return hosts
+    return hosts
+
+
+def _host_device_id(devices: list[dict], ip: str) -> str:
+    if not ip:
+        return ""
+    for device in devices:
+        if not isinstance(device, dict):
+            continue
+        if device.get("ip") == ip:
+            return str(device.get("id") or "")
+    return ""
+
+
+def _custom_urls(endpoints: str) -> list[str]:
+    urls = []
+    for part in str(endpoints or "").split(","):
+        url = part.strip()
+        if url and is_local_http(url):
+            urls.append(url)
+        if len(urls) >= 8:
+            break
+    return urls
+
+
+def _ai_snapshot(ip: str, fetch) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {}
+    lm = _runtime_models(ip, 1234, ("/api/v1/models", "/v1/models"), fetch)
+    if lm is not None:
+        snapshot["lmstudio"] = lm
+    tags = _runtime_models(ip, 11434, ("/api/tags",), fetch)
+    running = _runtime_models(ip, 11434, ("/api/ps",), fetch)
+    if tags is not None or running is not None:
+        snapshot["ollama"] = {
+            "ok": bool((tags or {}).get("ok") or (running or {}).get("ok")),
+            "models": (tags or {}).get("models") or [],
+            "running": (running or {}).get("models") or [],
+            "latency_ms": (tags or running or {}).get("latency_ms"),
+        }
+    stats = _one_json(ip, 8188, "/system_stats", fetch)
+    queue = _one_json(ip, 8188, "/queue", fetch)
+    if stats is not None or queue is not None:
+        block = {"ok": bool((stats or {}).get("ok") or (queue or {}).get("ok")),
+                 "latency_ms": (stats or queue or {}).get("latency_ms"),
+                 "queue": _queue_depth((queue or {}).get("body"))}
+        if isinstance((stats or {}).get("body"), dict):
+            block.update(_comfy_gpu(stats["body"]))
+        snapshot["comfyui"] = block
+    return snapshot
+
+
+def _runtime_models(ip: str, port: int, paths: tuple[str, ...], fetch) -> dict[str, Any] | None:
+    seen = False
+    models: list[str] = []
+    latency = None
+    ok = False
+    for path in paths:
+        hit = _one_json(ip, port, path, fetch)
+        if hit is None:
+            continue
+        seen = True
+        latency = hit.get("latency_ms")
+        if hit.get("ok"):
+            ok = True
+            models = _model_names(hit.get("body")) or models
+            if models:
+                break
+    if not seen:
+        return None
+    return {"ok": ok, "models": models[:12], "latency_ms": latency}
+
+
+def _one_json(ip: str, port: int, path: str, fetch) -> dict[str, Any] | None:
+    try:
+        hit = fetch(ip, port, path)
+    except Exception as exc:  # noqa: BLE001 - one closed port must not stop the sweep
+        _LOG.warning("AI probe %s:%s failed: %s", ip, port, type(exc).__name__)
+        return None
+    return hit if isinstance(hit, dict) else None
+
+
+def _model_names(payload: Any) -> list[str]:
+    if not isinstance(payload, dict):
+        return []
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        rows = payload.get("models")
+    if not isinstance(rows, list):
+        return []
+    names = []
+    for row in rows:
+        if isinstance(row, dict):
+            name = row.get("id") or row.get("name") or row.get("model")
+        else:
+            name = row
+        if name:
+            names.append(str(name)[:80])
+        if len(names) >= 12:
+            break
+    return names
+
+
+def _queue_depth(payload: Any) -> int:
+    if not isinstance(payload, dict):
+        return 0
+    running = payload.get("queue_running")
+    pending = payload.get("queue_pending")
+    depth = 0
+    if isinstance(running, list):
+        depth += len(running)
+    if isinstance(pending, list):
+        depth += len(pending)
+    return depth
+
+
+def _comfy_gpu(payload: dict) -> dict[str, Any]:
+    devices = payload.get("devices")
+    if not isinstance(devices, list) or not devices or not isinstance(devices[0], dict):
+        return {}
+    row = devices[0]
+    out: dict[str, Any] = {}
+    if row.get("name"):
+        out["gpu"] = str(row["name"])[:40]
+    try:
+        total = float(row.get("vram_total"))
+        free = float(row.get("vram_free"))
+    except (TypeError, ValueError):
+        return out
+    if total > 0:
+        out["vram_used_pct"] = round(100 * (1 - (free / total)), 1)
+    return out
+
+
+def _custom_probe(url: str, fetch) -> dict[str, Any] | None:
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    ip = norm_ip(host) or host
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return None
+    path = parsed.path or "/"
+    hit = _one_json(str(ip), int(port), path, fetch)
+    if hit is None:
+        return None
+    name = (parsed.hostname or "endpoint")[:40]
+    return {"name": name, "ok": bool(hit.get("ok")), "latency_ms": hit.get("latency_ms")}
+
+
+def ai_get(ip: str, port: int, path: str, timeout: float = 0.8) -> dict[str, Any] | None:
+    if not str(path).startswith("/") or ".." in path:
+        return None
+    url = f"http://{ip}:{int(port)}{path}"
+    if not is_local_http(url):
+        return None
+    request = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
+    opener = urllib.request.build_opener(_NoRedirect)
+    started = time.monotonic()
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = response.read(16000)
+            status = int(response.status)
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        try:
+            body = exc.read(16000)
+        except OSError:
+            body = b""
+    except (OSError, urllib.error.URLError, ValueError):
+        return None
+    latency = round((time.monotonic() - started) * 1000, 1)
+    text = body.decode("utf-8", "replace")
+    try:
+        parsed = json.loads(text) if text else {}
+    except ValueError:
+        parsed = {}
+    return {"ok": status < 500, "status": status, "body": parsed, "latency_ms": latency}

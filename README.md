@@ -48,7 +48,8 @@ authentication layer by design: use it only on a trusted network.
 | Model Control | Free VRAM per node and a VRAM-fit estimate (`fits`, `tight`, `oom_risk`) before you load a model |
 | Diagnostics | Deterministic checks for temperature, VRAM, RAM, CPU, disk, offline nodes and clock skew, plus a local plain-language summary |
 | AI Lab | Local model registry (Ollama 11434, LM Studio 1234, llama.cpp 8080, vLLM 8000) and a local chat request |
-| Topology | Zoomable map of fleet nodes plus discovered devices, with live health from the existing collectors and a docs drawer |
+| Topology | Zoomable map of fleet nodes, Tailscale edges and local AI runtimes, with live health and a docs drawer |
+| Presets | Eight built-in node templates plus custom presets, applied without overwriting notes or metrics |
 | Rack | Physical rack elevation, front and rear, with port-to-port patch cables |
 
 The UI has four dark themes (`steel`, `avionics`, `carbon`, `cic`) and threshold

@@ -277,6 +277,93 @@ def create_blueprint(state) -> Blueprint:
             return _unavailable()
         return jsonify({"ok": svc.delete_cable(cable_id)})
 
+    @bp.get("/api/v2/topology/presets")
+    def list_presets():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        return jsonify({"ok": True, "presets": svc.list_presets()})
+
+    @bp.get("/api/v2/topology/presets/export")
+    def export_presets():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        return jsonify({"ok": True, "presets": svc.export_presets()})
+
+    @bp.post("/api/v2/topology/presets/import")
+    def import_presets():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        result, error = svc.import_presets(request.get_json(silent=True) or {})
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
+        return jsonify({"ok": True, **(result or {})})
+
+    @bp.post("/api/v2/topology/presets")
+    def create_preset():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        payload = request.get_json(silent=True) or {}
+        device_id = str(payload.get("device_id") or "")
+        if device_id:
+            preset, error = svc.save_as_preset(device_id, str(payload.get("name") or ""))
+        else:
+            result, error = svc.import_presets({"presets": [payload]})
+            preset = None if error else {"saved": (result or {}).get("saved", 0)}
+            if not error and not (result or {}).get("saved"):
+                error = "preset was skipped"
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
+        return jsonify({"ok": True, "preset": preset})
+
+    @bp.delete("/api/v2/topology/presets/<preset_id>")
+    def delete_preset(preset_id: str):
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        ok, error = svc.delete_preset(preset_id)
+        if not ok:
+            status = 404 if error == "preset not found" else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify({"ok": True})
+
+    @bp.post("/api/v2/topology/devices/from-preset")
+    def create_from_preset():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        detail, error = svc.create_from_preset(request.get_json(silent=True) or {})
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
+        return jsonify(detail)
+
+    @bp.post("/api/v2/topology/devices/<device_id>/apply-preset")
+    def apply_preset(device_id: str):
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        payload = request.get_json(silent=True) or {}
+        detail, error = svc.apply_preset_to(device_id, str(payload.get("preset_id") or ""))
+        if error:
+            status = 404 if error in {"device not found", "preset not found"} else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify(detail)
+
+    @bp.post("/api/v2/topology/devices/<device_id>/save-preset")
+    def save_preset(device_id: str):
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        payload = request.get_json(silent=True) or {}
+        preset, error = svc.save_as_preset(device_id, str(payload.get("name") or ""))
+        if error:
+            status = 404 if error == "device not found" else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify({"ok": True, "preset": preset})
+
     @bp.route("/mcp", methods=["GET", "POST"])
     def mcp_endpoint():
         svc = _service(state)

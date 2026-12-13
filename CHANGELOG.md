@@ -10,6 +10,8 @@ All notable changes to Home Fleet Monitor are documented in this file.
 - Optional LAN, Docker, Proxmox and Zigbee/Z-Wave importers that attach facts without renaming or deleting fleet peers
 - Per-device Markdown docs with a notes section that regeneration does not overwrite
 - Optional loopback MCP endpoint at `/mcp` (off until enabled)
+- Eight built-in node presets, custom preset import/export, and non-destructive apply
+- Tailscale mesh edges (direct, peer relay, DERP) and a local AI runtime probe for LM Studio, Ollama and ComfyUI
 
 ## [v4.0.0] — 2026-12-11
 

@@ -17,9 +17,11 @@ from .logic import (
     CONNECTIONS,
     FACEPLATES,
     KINDS,
+    LINK_KINDS,
     apply_fleet,
     blank_device,
     cable_color,
+    clean_id,
     compact_metrics,
     export_markdown,
     faceplate_ports,
@@ -42,14 +44,25 @@ from .logic import (
     scrub_text,
     validate_mount,
 )
+from .presets import (
+    BUILTIN_IDS,
+    apply_preset_fields,
+    builtin_by_id,
+    builtin_presets,
+    normalise_custom,
+    preset_from_device,
+)
 from .store import TopologyStore
 
 _LOG = logging.getLogger("home_fleet_monitor.topology")
 
-_BOOL_SETTINGS = ("lan", "docker", "proxmox", "iot", "probes", "mcp_enabled")
+_BOOL_SETTINGS = (
+    "lan", "docker", "proxmox", "iot", "tailscale", "ai", "probes", "mcp_enabled",
+)
 _DEFAULTS = {
     "lan": False, "docker": False, "proxmox": False, "iot": False,
-    "probes": True, "mcp_enabled": False, "lan_cidrs": "",
+    "tailscale": False, "ai": False,
+    "probes": True, "mcp_enabled": False, "lan_cidrs": "", "ai_endpoints": "",
 }
 
 
@@ -68,6 +81,8 @@ class TopologyService:
             "docker": scanners.run_docker,
             "proxmox": scanners.run_proxmox,
             "iot": scanners.run_iot,
+            "tailscale": scanners.run_tailscale,
+            "ai": scanners.run_ai,
         }
 
     def close(self) -> None:
@@ -94,6 +109,8 @@ class TopologyService:
                 data[key] = raw[key].lower() in {"1", "true", "yes", "on"}
         if "lan_cidrs" in raw:
             data["lan_cidrs"] = raw["lan_cidrs"][:200]
+        if "ai_endpoints" in raw:
+            data["ai_endpoints"] = raw["ai_endpoints"][:500]
         return data
 
     def update_settings(self, payload: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -114,6 +131,15 @@ class TopologyService:
                 text = ",".join(plan["networks"])
             current["lan_cidrs"] = text
             self.store.set_setting("lan_cidrs", text)
+        if "ai_endpoints" in payload:
+            urls = [part.strip() for part in str(payload.get("ai_endpoints") or "").split(",") if part.strip()]
+            if len(urls) > 8:
+                return None, "at most 8 AI endpoints"
+            for url in urls:
+                if not scanners.is_local_http(url):
+                    return None, "AI endpoints must be private or loopback URLs"
+            current["ai_endpoints"] = ",".join(urls)[:500]
+            self.store.set_setting("ai_endpoints", current["ai_endpoints"])
         return current, ""
 
     def importer_status(self) -> dict[str, bool]:
@@ -310,6 +336,112 @@ class TopologyService:
         saved = self.store.save_device(device)
         return self._public_device(saved, self._node_index(), self._check_list()), ""
 
+    def list_presets(self) -> list[dict[str, Any]]:
+        custom = []
+        for row in self.store.list_presets():
+            if row.get("id") in BUILTIN_IDS:
+                continue
+            custom.append(normalise_custom(row, str(row.get("id") or ""), str(row.get("name") or "custom")))
+        return builtin_presets() + custom
+
+    def export_presets(self) -> list[dict[str, Any]]:
+        return [preset for preset in self.list_presets() if not preset.get("builtin")]
+
+    def import_presets(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        rows = payload.get("presets") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return None, "presets must be a list"
+        saved = skipped = 0
+        for row in rows[:40]:
+            if not isinstance(row, dict) or row.get("builtin"):
+                skipped += 1
+                continue
+            name = str(row.get("name") or "").strip()
+            preset_id = clean_id(row.get("id") or f"custom-{name}", "custom-preset")
+            if not name or preset_id in BUILTIN_IDS:
+                skipped += 1
+                continue
+            self.store.save_preset(normalise_custom(row, preset_id, name))
+            saved += 1
+        return {"saved": saved, "skipped": skipped}, ""
+
+    def delete_preset(self, preset_id: str) -> tuple[bool, str]:
+        if preset_id in BUILTIN_IDS:
+            return False, "built-in presets stay"
+        if self.store.get_preset(preset_id) is None:
+            return False, "preset not found"
+        self.store.delete_preset(preset_id)
+        return True, ""
+
+    def apply_preset_to(self, device_id: str, preset_id: str) -> tuple[dict | None, str]:
+        preset = self._find_preset(preset_id)
+        if preset is None:
+            return None, "preset not found"
+        device = self.store.get_device(device_id)
+        if device is None:
+            return None, "device not found"
+        saved = self.store.save_device(apply_preset_fields(device, preset))
+        return self._detail(saved), ""
+
+    def create_from_preset(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            return None, "name is required"
+        preset = self._find_preset(str(payload.get("preset_id") or ""))
+        if preset is None:
+            return None, "preset not found"
+        ip = norm_ip(payload.get("ip"))
+        if payload.get("ip") and not ip:
+            return None, "ip is not a valid address"
+        hostname = str(payload.get("hostname") or "")[:80]
+        observed = blank_device(
+            id=f"manual-{clean_id(name, 'node')}",
+            name=name,
+            kind=preset.get("kind") or "host",
+            source="manual",
+            protected=1,
+            name_locked=1,
+            ip=ip,
+            hostname=hostname,
+            connection=preset.get("connection") or "lan",
+        )
+        with self._lock:
+            devices = self.store.list_devices()
+            match = match_device(devices, observed)
+            if match is None:
+                observed["pos_x"], observed["pos_y"] = grid_position(len(devices))
+                saved = self.store.save_device(observed)
+            else:
+                if ip and not match.get("ip"):
+                    match["ip"] = ip
+                if hostname and not match.get("hostname"):
+                    match["hostname"] = hostname
+                saved = self.store.save_device(match)
+        return self.apply_preset_to(saved["id"], str(preset.get("id") or ""))
+
+    def save_as_preset(self, device_id: str, name: str) -> tuple[dict | None, str]:
+        device = self.store.get_device(device_id)
+        if device is None:
+            return None, "device not found"
+        label = str(name or "").strip()
+        if not label:
+            return None, "name is required"
+        preset_id = clean_id(f"custom-{label}", "custom-preset")
+        if preset_id in BUILTIN_IDS:
+            return None, "that name is reserved"
+        body = preset_from_device(device, label, preset_id)
+        self.store.save_preset(body)
+        return body, ""
+
+    def _find_preset(self, preset_id: str) -> dict[str, Any] | None:
+        found = builtin_by_id(preset_id)
+        if found:
+            return found
+        row = self.store.get_preset(preset_id)
+        if row is None or row.get("id") in BUILTIN_IDS:
+            return None
+        return normalise_custom(row, str(row.get("id") or ""), str(row.get("name") or "custom"))
+
     def delete_device(self, device_id: str) -> tuple[bool, str]:
         device = self.store.get_device(device_id)
         if device is None:
@@ -323,7 +455,7 @@ class TopologyService:
         src = str(payload.get("src_id") or "")
         dst = str(payload.get("dst_id") or "")
         kind = str(payload.get("kind") or "lan")
-        if kind not in CONNECTIONS:
+        if kind not in LINK_KINDS:
             return None, "unknown link kind"
         if not self.store.get_device(src) or not self.store.get_device(dst) or src == dst:
             return None, "link needs two existing devices"
@@ -345,6 +477,9 @@ class TopologyService:
                 raw = self.scanners["lan"](options.get("_plan") or {})
             elif kind == "proxmox":
                 raw = self.scanners["proxmox"](options)
+            elif kind == "ai":
+                endpoints = self.settings().get("ai_endpoints") or os.environ.get("HFM_AI_ENDPOINTS", "")
+                raw = self.scanners["ai"](self.store.list_devices(), endpoints)
             else:
                 raw = self.scanners[kind]()
         except Exception as exc:  # noqa: BLE001 - a worker failure is a job result
@@ -657,7 +792,7 @@ class TopologyService:
             return
         while not self._stop.is_set():
             settings = self.settings()
-            for kind in ("lan", "docker", "proxmox", "iot"):
+            for kind in ("lan", "docker", "proxmox", "iot", "tailscale", "ai"):
                 if not settings.get(kind):
                     continue
                 try:
@@ -749,6 +884,7 @@ class TopologyService:
                 "detail": device.get("probe_detail") or "",
             },
             "fleet": compact_metrics(node),
+            "meta": _public_meta(device.get("meta")),
         }
 
     def _public_link(self, link: dict) -> dict[str, Any]:
@@ -786,6 +922,29 @@ class TopologyService:
 
     def _node_index(self) -> dict[str, dict]:
         return {str(node.get("id")): node for node in self._fleet_nodes() if node.get("id")}
+
+
+def _public_meta(meta: Any) -> dict[str, Any]:
+    if not isinstance(meta, dict):
+        return {}
+    out: dict[str, Any] = {}
+    tailscale = meta.get("tailscale")
+    if isinstance(tailscale, dict):
+        out["tailscale"] = {
+            key: tailscale.get(key)
+            for key in (
+                "ip", "dns", "os", "tags", "state", "online", "roles",
+                "routes", "edge", "derp", "relay",
+            )
+            if key in tailscale
+        }
+    ai = meta.get("ai")
+    if isinstance(ai, dict):
+        out["ai"] = ai
+    for key in ("preset_id", "badge", "layer", "role", "u_height", "faceplate"):
+        if meta.get(key) not in (None, ""):
+            out[key] = meta.get(key)
+    return out
 
 
 def _coord(value: Any) -> float:

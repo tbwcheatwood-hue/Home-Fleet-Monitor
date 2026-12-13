@@ -146,6 +146,13 @@ class TopologyStore:
                 started_ts REAL NOT NULL,
                 finished_ts REAL
             );
+            CREATE TABLE IF NOT EXISTS presets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                body_json TEXT NOT NULL,
+                created_ts REAL NOT NULL,
+                updated_ts REAL NOT NULL
+            );
             """
         )
         self._conn.commit()
@@ -463,3 +470,51 @@ class TopologyStore:
                 "SELECT * FROM jobs ORDER BY started_ts DESC LIMIT 20"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_presets(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM presets ORDER BY name, id").fetchall()
+        return [self._preset_from_row(row) for row in rows]
+
+    def get_preset(self, preset_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM presets WHERE id = ?", (preset_id,)).fetchone()
+        return self._preset_from_row(row) if row else None
+
+    def save_preset(self, preset: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        preset_id = str(preset.get("id") or "")
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT created_ts FROM presets WHERE id = ?", (preset_id,)
+            ).fetchone()
+            created = float(existing["created_ts"]) if existing else now
+            self._conn.execute(
+                """INSERT INTO presets (id, name, body_json, created_ts, updated_ts)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     name = excluded.name,
+                     body_json = excluded.body_json,
+                     updated_ts = excluded.updated_ts""",
+                (preset_id, str(preset.get("name") or "")[:80], _dumps(preset), created, now),
+            )
+            self._conn.commit()
+        return self.get_preset(preset_id) or preset
+
+    def delete_preset(self, preset_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM presets WHERE id = ?", (preset_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def _preset_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            body = json.loads(row["body_json"] or "{}")
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        body["id"] = row["id"]
+        body["name"] = row["name"]
+        body["builtin"] = False
+        return body

@@ -49,10 +49,15 @@ def tool_catalog() -> list[dict[str, Any]]:
               {"device_id": device_id, "name": {"type": "string"}, "vlan": {"type": "string"},
                "site": {"type": "string"}, "subnet": {"type": "string"},
                "connection": {"type": "string"}}, ["device_id"]),
-        _tool("run_discovery", "Run one local discovery worker: lan, docker, proxmox or iot.",
-              {"kind": {"type": "string", "enum": ["lan", "docker", "proxmox", "iot"]},
+        _tool("run_discovery", "Run one local discovery worker.",
+              {"kind": {"type": "string",
+                        "enum": ["lan", "docker", "proxmox", "iot", "tailscale", "ai"]},
                "cidrs": {"type": "array", "items": {"type": "string"}}},
               ["kind"], open_world=True),
+        _tool("list_presets", "Built-in and custom node presets.", {}, read_only=True),
+        _tool("apply_preset", "Fill missing ports and labels on one device. Notes and metrics stay.",
+              {"device_id": device_id, "preset_id": {"type": "string"}},
+              ["device_id", "preset_id"]),
     ]
 
 
@@ -128,6 +133,14 @@ def _call(name: str, args: dict, service) -> Any:
         if isinstance(args.get("cidrs"), list):
             options["cidrs"] = args["cidrs"]
         return service.run_scan(kind, options)
+    if name == "list_presets":
+        return {"ok": True, "presets": service.list_presets()}
+    if name == "apply_preset":
+        detail, error = service.apply_preset_to(
+            str(args.get("device_id") or ""), str(args.get("preset_id") or ""))
+        if error:
+            raise ValueError(error)
+        return detail
     raise ValueError(f"unknown tool {name}")
 
 

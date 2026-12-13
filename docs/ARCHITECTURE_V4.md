@@ -115,9 +115,15 @@ and answers 503.
 
 `GET /api/v2/topology/graph` returns fleet nodes (status taken from the fleet
 registry and diagnostics) plus discovered devices. `POST /api/v2/topology/scans`
-runs one of `lan`, `docker`, `proxmox`, `iot`. A scan may only target private
-`/24` or smaller ranges. Manual and fleet devices are protected: discovery can
-fill an empty MAC or an open port, and it cannot rename, move or delete them.
+runs one of `lan`, `docker`, `proxmox`, `iot`, `tailscale`, `ai`. A LAN scan
+may only target private `/24` or smaller ranges. Manual and fleet devices are
+protected: discovery can fill an empty MAC, an open port, a Tailscale block or
+an AI snapshot, and it cannot rename, move or delete them. Presets
+(`GET /api/v2/topology/presets`) add ports and labels the same way. Tailscale
+uses the local CLI (`tailscale status --json`). `HFM_TAILSCALE_API_KEY` and
+`HFM_TAILSCALE_TAILNET` add the admin API when both are set. Custom AI URLs
+come from the topology setting `ai_endpoints` or `HFM_AI_ENDPOINTS`. Only
+private and loopback URLs are accepted.
 
 `/mcp` is off unless `HFM_MCP_ENABLED=1` or the topology setting `mcp_enabled`
 is on. It accepts loopback clients unless `HFM_MCP_ALLOW_LAN=1`.
