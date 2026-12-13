@@ -13,7 +13,7 @@ import {
   isNum,
   sparkFor,
 } from "../state.js";
-import { apiGet, apiPost } from "../api.js";
+import { apiGet, apiPost, apiPut } from "../api.js";
 import { createChart, redrawSparklines } from "../charts.js";
 
 const RANGES = ["live", "15m", "1h", "6h", "24h", "7d"];
@@ -61,6 +61,12 @@ export function render(el, ctx) {
       <span data-role="gpu-count">— gpus</span>
     </div>
 
+    <nav class="segmented" data-role="detail-tabs" aria-label="Node sections">
+      <button type="button" class="seg active" data-detail-tab="metrics">Metrics</button>
+      <button type="button" class="seg" data-detail-tab="docs">Docs</button>
+    </nav>
+
+    <div data-role="metrics-pane">
     <nav class="segmented" data-role="ranges" aria-label="History range">
       ${RANGES.map(
         (r) =>
@@ -86,6 +92,21 @@ export function render(el, ctx) {
       <h3>GPU processes</h3>
       <p class="panel-sub">Unload or kill a process only on this machine. Two clicks confirm.</p>
       <div data-role="processes"></div>
+    </section>
+    </div>
+
+    <section class="panel" data-role="docs-pane" hidden>
+      <h3>Docs</h3>
+      <p class="panel-sub" data-role="docs-status">Loading the generated note…</p>
+      <pre class="doc-auto" data-role="docs-auto"></pre>
+      <label class="field-label" for="node-docs-notes">Notes</label>
+      <textarea class="input topo-notes" id="node-docs-notes" data-role="docs-manual" rows="8"
+                spellcheck="false" placeholder="Kept when the generated section refreshes"></textarea>
+      <div class="topo-actions">
+        <button class="btn btn-primary" type="button" data-action="save-notes">Save notes</button>
+        <button class="btn btn-quiet" type="button" data-action="refresh-doc">Refresh generated section</button>
+        <button class="btn btn-quiet" type="button" data-action="export-doc">Export Markdown</button>
+      </div>
     </section>`;
 
   const picker = el.querySelector('[data-role="picker"]');
@@ -103,6 +124,15 @@ export function render(el, ctx) {
   el.querySelectorAll("[data-range]").forEach((button) => {
     button.addEventListener("click", () => setRange(button.dataset.range));
   });
+  el.querySelectorAll("[data-detail-tab]").forEach((button) => {
+    button.addEventListener("click", () => showDetailTab(button.dataset.detailTab));
+  });
+  const saveNotes = el.querySelector('[data-action="save-notes"]');
+  if (saveNotes) saveNotes.addEventListener("click", () => saveDocNotes());
+  const refreshDoc = el.querySelector('[data-action="refresh-doc"]');
+  if (refreshDoc) refreshDoc.addEventListener("click", () => loadDocs(true));
+  const exportDoc = el.querySelector('[data-action="export-doc"]');
+  if (exportDoc) exportDoc.addEventListener("click", () => exportDocFile());
 
   charts = [
     createChart(el.querySelector('[data-chart="temp"]'), { label: "°C", unit: "°C", color: "var(--state-warn)", decimals: 1 }),
@@ -435,6 +465,87 @@ async function executeKill(button, pid, gpuIndex) {
   }
 }
 
+function showDetailTab(name) {
+  if (!root) return;
+  root.querySelectorAll("[data-detail-tab]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.detailTab === name);
+  });
+  const metrics = root.querySelector('[data-role="metrics-pane"]');
+  const docs = root.querySelector('[data-role="docs-pane"]');
+  if (metrics) metrics.hidden = name !== "metrics";
+  if (docs) docs.hidden = name !== "docs";
+  if (name === "docs") loadDocs(false);
+  if (name === "metrics") {
+    drawHistory();
+    redrawSparklines();
+  }
+}
+
+let docGen = 0;
+let docDeviceId = "";
+
+async function loadDocs(regenerate) {
+  if (!root) return;
+  const gen = ++docGen;
+  const status = root.querySelector('[data-role="docs-status"]');
+  const auto = root.querySelector('[data-role="docs-auto"]');
+  const manual = root.querySelector('[data-role="docs-manual"]');
+  if (status) patchText(status, "Loading the generated note…");
+  try {
+    const lookup = await apiGet(`/api/v2/topology/devices/by-fleet/${encodeURIComponent(nodeId)}`);
+    if (gen !== docGen || !root) return;
+    const device = lookup && lookup.device;
+    docDeviceId = device && device.id ? device.id : "";
+    const path = regenerate
+      ? `/api/v2/topology/devices/${encodeURIComponent(docDeviceId)}/doc/regenerate`
+      : `/api/v2/topology/devices/${encodeURIComponent(docDeviceId)}/doc`;
+    const payload = regenerate
+      ? await apiPost(path, {})
+      : await apiGet(path);
+    if (gen !== docGen || !root) return;
+    if (auto) auto.textContent = (payload && payload.auto) || "";
+    if (manual && document.activeElement !== manual) manual.value = (payload && payload.manual) || "";
+    if (status) patchText(status, "Generated from fleet and topology facts. Notes below are yours.");
+  } catch (err) {
+    if (gen !== docGen || !root) return;
+    docDeviceId = "";
+    if (auto) auto.textContent = "";
+    const message = err && err.status === 503
+      ? "Docs are off in agent mode."
+      : "No topology record for this node yet.";
+    if (status) patchText(status, message);
+  }
+}
+
+async function saveDocNotes() {
+  if (!root || !docDeviceId) return;
+  const manual = root.querySelector('[data-role="docs-manual"]');
+  const status = root.querySelector('[data-role="docs-status"]');
+  try {
+    const payload = await apiPut(`/api/v2/topology/devices/${encodeURIComponent(docDeviceId)}/doc`, {
+      manual: manual ? manual.value : "",
+    });
+    if (status) patchText(status, "Notes saved. The generated section was left as it is.");
+    if (manual && payload) manual.value = payload.manual || "";
+  } catch (err) {
+    if (status) patchText(status, err.message || "Could not save notes");
+  }
+}
+
+async function exportDocFile() {
+  if (!docDeviceId) return;
+  const payload = await apiGet(`/api/v2/topology/devices/${encodeURIComponent(docDeviceId)}/doc`);
+  const blob = new Blob([payload.markdown || ""], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = payload.filename || "device.md";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function onRoute(el, param) {
   if (!param || param === nodeId) return;
   nodeId = param;
@@ -445,6 +556,8 @@ export function onRoute(el, param) {
   if (range !== "live") loadRange(range);
   paintGpuPicker();
   paintLive(state);
+  const docs = el.querySelector('[data-role="docs-pane"]');
+  if (docs && !docs.hidden) loadDocs(false);
 }
 
 export function destroy() {

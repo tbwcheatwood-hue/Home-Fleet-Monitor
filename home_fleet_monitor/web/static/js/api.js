@@ -62,6 +62,14 @@ export function apiPost(path, body, options = {}) {
   return request(path, { ...options, method: "POST", body: body || {} });
 }
 
+export function apiPut(path, body, options = {}) {
+  return request(path, { ...options, method: "PUT", body: body || {} });
+}
+
+export function apiDelete(path, options = {}) {
+  return request(path, { ...options, method: "DELETE" });
+}
+
 /** Single-flight poller with exponential backoff after failures. */
 export function createPoller(task, intervalMs) {
   let timer = null;

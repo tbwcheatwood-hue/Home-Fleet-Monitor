@@ -82,6 +82,10 @@ class Config:
     def fleet_path(self) -> Path:
         return self.data_dir / "fleet.json"
 
+    @property
+    def topology_db_path(self) -> Path:
+        return self.data_dir / "topology.sqlite3"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
 

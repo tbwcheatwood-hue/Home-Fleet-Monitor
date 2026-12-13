@@ -25,6 +25,8 @@ import * as nodeDetail from "./views/node_detail.js";
 import * as mccView from "./views/mcc.js";
 import * as diagnosticsView from "./views/diagnostics.js";
 import * as aiLabView from "./views/ai_lab.js";
+import * as topologyView from "./views/topology.js";
+import * as rackView from "./views/rack.js";
 
 const CFG = window.MONITOR_CONFIG || {};
 const REFRESH_MS = Math.max(500, parseInt(CFG.refreshMs, 10) || 2000);
@@ -36,6 +38,8 @@ const VIEW_MODULES = {
   mcc: mccView,
   diagnostics: diagnosticsView,
   ailab: aiLabView,
+  topology: topologyView,
+  rack: rackView,
 };
 
 const VIEW_TITLES = {
@@ -44,6 +48,8 @@ const VIEW_TITLES = {
   mcc: "Model Control",
   diagnostics: "Diagnostics",
   ailab: "AI Lab",
+  topology: "Topology",
+  rack: "Rack",
 };
 
 let currentView = null;
@@ -320,7 +326,10 @@ export function applyTheme(theme, options = {}) {
 /* keyboard + visibility                                               */
 /* ------------------------------------------------------------------ */
 
-const VIEW_KEYS = { 1: "fleet", 2: "node", 3: "mcc", 4: "diagnostics", 5: "ailab" };
+const VIEW_KEYS = {
+  1: "fleet", 2: "node", 3: "mcc", 4: "diagnostics", 5: "ailab",
+  6: "topology", 7: "rack",
+};
 
 function isTyping(target) {
   if (!target) return false;

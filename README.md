@@ -48,6 +48,8 @@ authentication layer by design: use it only on a trusted network.
 | Model Control | Free VRAM per node and a VRAM-fit estimate (`fits`, `tight`, `oom_risk`) before you load a model |
 | Diagnostics | Deterministic checks for temperature, VRAM, RAM, CPU, disk, offline nodes and clock skew, plus a local plain-language summary |
 | AI Lab | Local model registry (Ollama 11434, LM Studio 1234, llama.cpp 8080, vLLM 8000) and a local chat request |
+| Topology | Zoomable map of fleet nodes plus discovered devices, with live health from the existing collectors and a docs drawer |
+| Rack | Physical rack elevation, front and rear, with port-to-port patch cables |
 
 The UI has four dark themes (`steel`, `avionics`, `carbon`, `cic`) and threshold
 alerts in the browser. Charts use vendored uPlot; there is no Plotly bundle.
@@ -73,7 +75,9 @@ Settings and history live in the user data directory:
 - Override: `HFM_DATA_DIR=/some/path`
 
 Files: `settings.json`, `history.sqlite3` (WAL, 10 s and 60 s rollups,
-7–30 day retention) and `fleet.json` (peer list). Nothing is uploaded.
+7–30 day retention), `fleet.json` (peer list) and `topology.sqlite3`
+(canvas positions, racks, cables and device notes). Discovery never rewrites
+`fleet.json`. Nothing is uploaded.
 
 History slices: `15m`, `1h`, `6h`, `24h`, `7d`. The API returns one merged
 node series plus one series per GPU index.

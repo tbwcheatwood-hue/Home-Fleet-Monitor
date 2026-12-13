@@ -2,6 +2,15 @@
 
 All notable changes to Home Fleet Monitor are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Topology and Rack cockpit views: a zoomable device map, subnet/VLAN/site/link filters, rack elevations and port-to-port cables
+- Optional LAN, Docker, Proxmox and Zigbee/Z-Wave importers that attach facts without renaming or deleting fleet peers
+- Per-device Markdown docs with a notes section that regeneration does not overwrite
+- Optional loopback MCP endpoint at `/mcp` (off until enabled)
+
 ## [v4.0.0] — 2026-12-11
 
 One implementation. The cockpit in `home_fleet_monitor/` is now the only

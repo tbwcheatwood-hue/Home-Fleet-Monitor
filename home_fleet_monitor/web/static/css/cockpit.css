@@ -1200,3 +1200,110 @@ table.fit-table-inner {
   body, #view-root, .panel, .node-card { background: #fff; color: #111; border-color: #999; }
   .chart-host { border-color: #999; }
 }
+
+/* ==================================================================
+   15. Topology canvas, rack elevation, device docs
+   ================================================================== */
+
+.view-tab { flex: 0 0 auto; }
+
+.topo-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.topo-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; }
+.topo-filters label, .topo-side label.field-label, .topo-drawer label.field-label {
+  display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: var(--label-size);
+}
+.topo-layout, .rack-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  gap: var(--space-3);
+  align-items: stretch;
+}
+.rack-layout { grid-template-columns: 260px minmax(0, 1fr); }
+.topo-side, .topo-drawer { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.topo-side .input, .topo-side .select, .topo-drawer .input, .topo-drawer .select { width: 100%; }
+.check-row { display: flex; align-items: center; gap: var(--space-2); color: var(--text-primary); font-size: 12px; }
+.topo-stage {
+  min-height: 460px;
+  height: 68vh;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+  overflow: hidden;
+}
+.topo-svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.topo-node-shape { fill: var(--bg-elevated); stroke: var(--border-strong); stroke-width: 1; }
+.topo-node-selected .topo-node-shape { stroke: var(--accent-primary); stroke-width: 2; }
+.topo-node-name { fill: var(--text-primary); font-size: 13px; font-family: var(--font-ui); }
+.topo-node-meta { fill: var(--text-muted); font-size: 11px; font-family: var(--font-mono); }
+.topo-lock { fill: var(--bg-sunken); stroke: var(--border-subtle); cursor: pointer; }
+.topo-lock-label { fill: var(--text-primary); font-size: 10px; text-anchor: middle; pointer-events: none; }
+.topo-status-line { display: flex; align-items: center; gap: var(--space-2); margin: 0; }
+.status-dot { width: 8px; height: 8px; border-radius: 1px; display: inline-block; }
+.topo-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin: 0; }
+.topo-facts div { min-width: 0; }
+.topo-facts dt { color: var(--text-muted); font-size: var(--label-size); }
+.topo-facts dd { margin: 0; font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.doc-auto, .topo-notes {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--bg-sunken);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  padding: var(--space-2);
+}
+.topo-notes { width: 100%; min-height: 120px; resize: vertical; }
+.drawer-head, .rack-mount header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.rack-stage { overflow: auto; max-height: 72vh; min-height: 420px; }
+.rack-frame {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-sunken);
+}
+.rack-u {
+  height: 28px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.rack-bay { position: relative; border-left: 1px solid var(--border-subtle); }
+.rack-mount {
+  position: absolute;
+  box-sizing: border-box;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  padding: 2px 6px;
+  overflow: hidden;
+}
+.rack-mount p { margin: 0; color: var(--text-muted); font-size: 11px; }
+.rack-mount.status-online { border-color: var(--state-ok); }
+.rack-mount.status-degraded { border-color: var(--state-warn); }
+.rack-mount.status-offline { border-color: var(--state-crit); }
+.rack-ports { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
+.rack-port {
+  font: inherit;
+  font-size: 10px;
+  color: var(--text-primary);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  padding: 0 4px;
+  cursor: pointer;
+}
+.rack-cables { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rack-pick { width: 100%; justify-content: flex-start; }
+.rack-pick.active { border-color: var(--accent-primary); color: var(--accent-primary); }
+.cable-row { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; }
+.cable-swatch { width: 10px; height: 10px; border: 1px solid var(--border-strong); flex: 0 0 auto; }
+
+@media (max-width: 1100px) {
+  .topo-layout, .rack-layout { grid-template-columns: 1fr; }
+  .topo-stage { height: 56vh; }
+}

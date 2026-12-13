@@ -31,6 +31,7 @@ from .api import fleet as fleet_api
 from .api import history as history_api
 from .api import mcc as mcc_api
 from .api import telemetry as telemetry_api
+from .api import topology as topology_api
 from .collectors.gpu_manager import GPUManager
 from .config import HISTORY_RANGES, THEMES, Config, load_config, save_config
 from .state import AppState
@@ -169,6 +170,15 @@ def create_app(mode: str = "hub", config: Config | None = None,
                 (lambda: state.discovery.nodes()) if state.discovery else (lambda: []))
         except Exception as exc:  # noqa: BLE001
             _LOG.warning("AI Lab unavailable: %s", exc)
+        try:
+            from .topology.service import TopologyService
+            state.topology = TopologyService(
+                cfg.topology_db_path,
+                nodes_provider=(lambda: state.discovery.nodes()) if state.discovery else (lambda: []),
+                checks_provider=(lambda: state.diagnostics.checks()) if state.diagnostics else (lambda: []),
+            )
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("topology map unavailable: %s", exc)
 
     # ---------------- routes ----------------
     @app.get("/")
@@ -249,7 +259,7 @@ def create_app(mode: str = "hub", config: Config | None = None,
         return jsonify({"ok": True, "changed": changed})
 
     for module in (telemetry_api, fleet_api, history_api, mcc_api,
-                   diagnostics_api, ai_lab_api, actions_api):
+                   diagnostics_api, ai_lab_api, actions_api, topology_api):
         try:
             app.register_blueprint(module.create_blueprint(state))
         except Exception as exc:  # noqa: BLE001 - one broken feature must not sink the hub
@@ -269,10 +279,15 @@ def create_app(mode: str = "hub", config: Config | None = None,
         if state.history is not None:
             _start_history_feeder(state, stop)
             _start_pruner(state, stop)
+        if state.topology is not None:
+            try:
+                state.topology.start(stop)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _shutdown() -> None:
         stop.set()
-        for service in (state.telemetry, state.discovery, state.history):
+        for service in (state.telemetry, state.discovery, state.history, state.topology):
             stopper = getattr(service, "stop", None) or getattr(service, "close", None)
             if callable(stopper):
                 try:

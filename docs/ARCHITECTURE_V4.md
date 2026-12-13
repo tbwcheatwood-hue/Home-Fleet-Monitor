@@ -105,3 +105,22 @@ Top bar ids: `sum-online`, `sum-vram`, `sum-power`, `alert-badge`,
 
 Themes: `<html data-theme="steel|avionics|carbon|cic">`; switching dispatches
 `new CustomEvent("hfm:theme", {detail: {theme}})` on `document`.
+
+## Lab map (additive)
+
+Topology, racks, device docs and the optional MCP endpoint live in
+`topology.sqlite3` inside the data directory. They do not change the telemetry
+payload, the history schema or `fleet.json`. Agent mode registers the routes
+and answers 503.
+
+`GET /api/v2/topology/graph` returns fleet nodes (status taken from the fleet
+registry and diagnostics) plus discovered devices. `POST /api/v2/topology/scans`
+runs one of `lan`, `docker`, `proxmox`, `iot`. A scan may only target private
+`/24` or smaller ranges. Manual and fleet devices are protected: discovery can
+fill an empty MAC or an open port, and it cannot rename, move or delete them.
+
+`/mcp` is off unless `HFM_MCP_ENABLED=1` or the topology setting `mcp_enabled`
+is on. It accepts loopback clients unless `HFM_MCP_ALLOW_LAN=1`.
+`HFM_MCP_API_KEY` requires `X-API-Key`. Proxmox tokens and bridge URLs come
+from the environment (`HFM_PROXMOX_*`, `HFM_ZIGBEE_URL`, `HFM_ZWAVE_URL`) and
+are not written into the database.

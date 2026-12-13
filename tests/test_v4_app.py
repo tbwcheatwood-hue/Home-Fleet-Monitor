@@ -34,6 +34,8 @@ def hub(tmp_path):
     state = app.extensions["hfm_state"]
     if state.history is not None:
         state.history.close()
+    if getattr(state, "topology", None) is not None:
+        state.topology.close()
 
 
 @pytest.fixture
@@ -44,6 +46,8 @@ def agent(tmp_path):
     state = app.extensions["hfm_state"]
     if state.history is not None:
         state.history.close()
+    if getattr(state, "topology", None) is not None:
+        state.topology.close()
 
 
 # ---------------------------------------------------------------- hub

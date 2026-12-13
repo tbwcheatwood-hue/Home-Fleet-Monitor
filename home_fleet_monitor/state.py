@@ -26,6 +26,10 @@ Frozen service surface (duck-typed, see docs/ARCHITECTURE_V4.md):
 ``ai_lab``      : AiLabService
                   .registry() -> dict
                   .chat(payload: dict) -> tuple[dict, int]
+``topology``    : TopologyService | None
+                  hub-only homelab map (canvas, racks, docs, optional MCP).
+                  None in agent mode, which makes those routes answer 503.
+                  It never writes fleet.json or the history database.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ class AppState:
     mcc: Any = None
     diagnostics: Any = None
     ai_lab: Any = None
+    topology: Any = None
     started_at: float = field(default_factory=time.time)
     extra: dict[str, Any] = field(default_factory=dict)
 
