@@ -539,7 +539,7 @@ async function exportDocFile() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = payload.filename || "device.md";
+  link.download = safeDownload(payload.filename);
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -558,6 +558,12 @@ export function onRoute(el, param) {
   paintLive(state);
   const docs = el.querySelector('[data-role="docs-pane"]');
   if (docs && !docs.hidden) loadDocs(false);
+}
+
+function safeDownload(name) {
+  const cleaned = String(name || "device.md").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (!cleaned) return "device.md";
+  return cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`;
 }
 
 export function destroy() {

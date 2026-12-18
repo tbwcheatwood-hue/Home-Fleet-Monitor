@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import scanners
+from .arrangements import LAYOUT_IDS, arrange, builtin_layouts
 from .logic import (
     CABLE_KINDS,
     CONNECTIONS,
@@ -44,6 +45,7 @@ from .logic import (
     scrub_text,
     validate_mount,
 )
+from .naming import decorate_observation, name_is_manual
 from .presets import (
     BUILTIN_IDS,
     apply_preset_fields,
@@ -76,6 +78,8 @@ class TopologyService:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._busy: set[str] = set()
+        self._busy_lock = threading.Lock()
         self.scanners = {
             "lan": scanners.run_lan,
             "docker": scanners.run_docker,
@@ -83,10 +87,15 @@ class TopologyService:
             "iot": scanners.run_iot,
             "tailscale": scanners.run_tailscale,
             "ai": scanners.run_ai,
+            "names": scanners.browse_service_names,
         }
 
     def close(self) -> None:
         self._stop.set()
+        for thread in list(self._threads):
+            if thread.is_alive() and thread is not threading.current_thread():
+                thread.join(timeout=1.5)
+        self._threads = []
         self.store.close()
 
     def start(self, stop: threading.Event | None = None) -> None:
@@ -227,6 +236,8 @@ class TopologyService:
         return self._detail(device)
 
     def create_manual(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "device must be an object"
         name = str(payload.get("name") or "").strip()
         if not name:
             return None, "name is required"
@@ -258,6 +269,7 @@ class TopologyService:
                 match["protected"] = 1
                 match["name"] = name
                 match["name_locked"] = 1
+                match["name_source"] = "manual"
                 if observed.get("kind") in KINDS:
                     match["kind"] = observed["kind"]
                 if ip:
@@ -286,6 +298,7 @@ class TopologyService:
                 return None, "name cannot be empty"
             device["name"] = name[:80]
             device["name_locked"] = 1
+            device["name_source"] = "manual"
         if "kind" in payload:
             if payload["kind"] not in KINDS:
                 return None, "unknown kind"
@@ -318,7 +331,8 @@ class TopologyService:
                 device["pos_y"] = _coord(payload.get("y", device.get("pos_y")))
             except ValueError as exc:
                 return None, str(exc)
-            device["pos_locked"] = 1
+            if "locked" not in payload and "pos_locked" not in payload:
+                device["pos_locked"] = 1
         device["meta"] = scrub_meta(device.get("meta") or {})
         saved = self.store.save_device(device)
         return self._detail(saved), ""
@@ -384,6 +398,8 @@ class TopologyService:
         return self._detail(saved), ""
 
     def create_from_preset(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "device must be an object"
         name = str(payload.get("name") or "").strip()
         if not name:
             return None, "name is required"
@@ -433,6 +449,126 @@ class TopologyService:
         self.store.save_preset(body)
         return body, ""
 
+    def list_arrangements(self) -> list[dict[str, Any]]:
+        custom = [
+            {"id": row.get("id"), "name": row.get("name") or row.get("id"), "builtin": False}
+            for row in self.store.list_arrangements()
+            if row.get("id") not in LAYOUT_IDS
+        ]
+        return builtin_layouts() + custom
+
+    def export_arrangements(self) -> list[dict[str, Any]]:
+        return [row for row in self.store.list_arrangements() if row.get("id") not in LAYOUT_IDS]
+
+    def save_arrangement(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "arrangement must be an object"
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            return None, "name is required"
+        arrangement_id = clean_id(payload.get("id") or f"layout-{name}", "layout")
+        if arrangement_id in LAYOUT_IDS:
+            return None, "that name is reserved"
+        body = _arrangement_body(payload, arrangement_id, name, self.store.list_devices())
+        saved = self.store.save_arrangement(body)
+        return {"id": saved.get("id"), "name": saved.get("name"), "builtin": False}, ""
+
+    def import_arrangements(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        rows = payload.get("arrangements") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            return None, "arrangements must be a list"
+        saved = skipped = 0
+        devices = self.store.list_devices()
+        for row in rows[:40]:
+            if not isinstance(row, dict) or row.get("builtin"):
+                skipped += 1
+                continue
+            name = str(row.get("name") or "").strip()
+            arrangement_id = clean_id(row.get("id") or f"layout-{name}", "layout")
+            if not name or arrangement_id in LAYOUT_IDS:
+                skipped += 1
+                continue
+            self.store.save_arrangement(_arrangement_body(row, arrangement_id, name, devices))
+            saved += 1
+        return {"saved": saved, "skipped": skipped}, ""
+
+    def delete_arrangement(self, arrangement_id: str) -> tuple[bool, str]:
+        if arrangement_id in LAYOUT_IDS:
+            return False, "built-in layouts stay"
+        if self.store.get_arrangement(arrangement_id) is None:
+            return False, "arrangement not found"
+        self.store.delete_arrangement(arrangement_id)
+        return True, ""
+
+    def apply_arrangement(self, arrangement_id: str, force: bool = False) -> tuple[dict | None, str]:
+        devices = self.store.list_devices()
+        layers = None
+        view = None
+        if arrangement_id in LAYOUT_IDS:
+            locked = set() if force else {row["id"] for row in devices if flag(row, "pos_locked")}
+            targets = arrange(arrangement_id, devices, self.store.list_links(), locked)
+        else:
+            custom = self.store.get_arrangement(arrangement_id)
+            if custom is None:
+                return None, "arrangement not found"
+            targets = custom.get("positions") if isinstance(custom.get("positions"), dict) else {}
+            layers = custom.get("layers") if isinstance(custom.get("layers"), dict) else None
+            view = custom.get("view") if isinstance(custom.get("view"), dict) else None
+        moved: dict[str, dict[str, float]] = {}
+        skipped = 0
+        for device in devices:
+            spot = targets.get(device["id"]) if isinstance(targets, dict) else None
+            if not isinstance(spot, dict):
+                continue
+            if flag(device, "pos_locked") and not force:
+                skipped += 1
+                continue
+            try:
+                device["pos_x"] = _coord(spot.get("x"))
+                device["pos_y"] = _coord(spot.get("y"))
+            except ValueError:
+                continue
+            self.store.save_device(device)
+            moved[device["id"]] = {"x": device["pos_x"], "y": device["pos_y"]}
+        return {"positions": moved, "skipped": skipped, "layers": layers, "view": view}, ""
+
+    def reset_auto_name(self, device_id: str) -> tuple[dict | None, str]:
+        device = self.store.get_device(device_id)
+        if device is None:
+            return None, "device not found"
+        devices = self.store.list_devices()
+        device["name_locked"] = 0
+        device["name_source"] = "auto"
+        decorated = decorate_observation(device, devices, device, force=True, explicit=True)
+        device["name"] = str(decorated.get("name") or device.get("name") or device_id)[:80]
+        device["name_source"] = "auto"
+        device["name_locked"] = 0
+        device["meta"] = _merge_name_meta(device.get("meta"), decorated.get("meta"))
+        return self._detail(self.store.save_device(device)), ""
+
+    def rerun_names(self) -> dict[str, int]:
+        devices = self.store.list_devices()
+        renamed = 0
+        for device in list(devices):
+            if name_is_manual(device) or device.get("name_source") != "auto":
+                continue
+            decorated = decorate_observation(device, devices, device, force=True)
+            new_name = str(decorated.get("name") or "")
+            meta = _merge_name_meta(device.get("meta"), decorated.get("meta"))
+            if new_name == device.get("name") and meta == (device.get("meta") or {}):
+                continue
+            if new_name:
+                device["name"] = new_name[:80]
+            device["name_source"] = "auto"
+            device["name_locked"] = 0
+            device["meta"] = meta
+            self.store.save_device(device)
+            for item in devices:
+                if item.get("id") == device["id"]:
+                    item["name"] = device["name"]
+            renamed += 1
+        return {"renamed": renamed}
+
     def _find_preset(self, preset_id: str) -> dict[str, Any] | None:
         found = builtin_by_id(preset_id)
         if found:
@@ -452,6 +588,8 @@ class TopologyService:
         return True, "removed"
 
     def add_link(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "link must be an object"
         src = str(payload.get("src_id") or "")
         dst = str(payload.get("dst_id") or "")
         kind = str(payload.get("kind") or "lan")
@@ -466,36 +604,45 @@ class TopologyService:
     def run_scan(self, kind: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         options = dict(options or {})
         secret = str(options.get("token_secret") or "")
-        if kind not in self.scanners:
+        if kind not in {"lan", "docker", "proxmox", "iot", "tailscale", "ai"}:
             return {"ok": False, "available": False, "message": "unknown scan kind"}
-        plan_error = self._prepare_lan(kind, options)
-        if plan_error:
-            self.store.add_job(kind, "error", plan_error, 0)
-            return {"ok": False, "available": False, "message": plan_error}
+        if not self._begin_scan(kind):
+            return {"ok": True, "available": True, "kind": kind,
+                    "message": f"{kind} scan already running",
+                    "created": 0, "updated": 0, "attached": 0, "kept": 0, "linked": 0}
         try:
-            if kind == "lan":
-                raw = self.scanners["lan"](options.get("_plan") or {})
-            elif kind == "proxmox":
-                raw = self.scanners["proxmox"](options)
-            elif kind == "ai":
-                endpoints = self.settings().get("ai_endpoints") or os.environ.get("HFM_AI_ENDPOINTS", "")
-                raw = self.scanners["ai"](self.store.list_devices(), endpoints)
-            else:
-                raw = self.scanners[kind]()
-        except Exception as exc:  # noqa: BLE001 - a worker failure is a job result
-            _LOG.warning("%s scan failed: %s", kind, type(exc).__name__)
-            message = f"{kind} scan failed ({type(exc).__name__})"
-            self.store.add_job(kind, "error", message, 0)
-            return {"ok": False, "available": False, "message": message}
-        if not isinstance(raw, dict):
-            raw = {"devices": [], "links": [], "message": "empty result"}
-        summary = self.apply_inventory(raw, kind, secret=secret)
-        message = scrub_text(str(raw.get("message") or summary["message"]), secret)
-        available = raw.get("available", True)
-        status = "ok" if available else "unavailable"
-        self.store.add_job(kind, status, message, summary["created"] + summary["updated"] + summary["attached"])
-        return {"ok": True, "available": bool(available), "kind": kind, "message": message,
-                **summary}
+            plan_error = self._prepare_lan(kind, options)
+            if plan_error:
+                self.store.add_job(kind, "error", plan_error, 0)
+                return {"ok": False, "available": False, "message": plan_error}
+            try:
+                if kind == "lan":
+                    raw = self.scanners["lan"](options.get("_plan") or {})
+                    raw = self._attach_names(raw)
+                elif kind == "proxmox":
+                    raw = self.scanners["proxmox"](options)
+                elif kind == "ai":
+                    endpoints = self.settings().get("ai_endpoints") or os.environ.get("HFM_AI_ENDPOINTS", "")
+                    raw = self.scanners["ai"](self.store.list_devices(), endpoints)
+                else:
+                    raw = self.scanners[kind]()
+            except Exception as exc:  # noqa: BLE001 - a worker failure is a job result
+                _LOG.warning("%s scan failed: %s", kind, type(exc).__name__)
+                message = f"{kind} scan failed ({type(exc).__name__})"
+                self.store.add_job(kind, "error", message, 0)
+                return {"ok": False, "available": False, "message": message}
+            if not isinstance(raw, dict):
+                raw = {"devices": [], "links": [], "message": "empty result"}
+            summary = self.apply_inventory(raw, kind, secret=secret)
+            message = scrub_text(str(raw.get("message") or summary["message"]), secret)
+            available = raw.get("available", True)
+            status = "ok" if available else "unavailable"
+            found = summary["created"] + summary["updated"] + summary["attached"]
+            self.store.add_job(kind, status, message, found)
+            return {"ok": True, "available": bool(available), "kind": kind, "message": message,
+                    **summary}
+        finally:
+            self._end_scan(kind)
 
     def _prepare_lan(self, kind: str, options: dict[str, Any]) -> str:
         if kind != "lan":
@@ -513,6 +660,34 @@ class TopologyService:
         options["_plan"] = {"local": True, "hosts": [], "ports": options.get("ports") or [],
                             "networks": [], "error": None}
         return ""
+
+    def _begin_scan(self, kind: str) -> bool:
+        with self._busy_lock:
+            if kind in self._busy:
+                return False
+            self._busy.add(kind)
+            return True
+
+    def _end_scan(self, kind: str) -> None:
+        with self._busy_lock:
+            self._busy.discard(kind)
+
+    def _attach_names(self, raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return {"devices": [], "links": []}
+        browser = self.scanners.get("names")
+        if browser is None:
+            return raw
+        try:
+            hints = browser() or []
+        except Exception:  # noqa: BLE001 - name lookup is optional
+            _LOG.warning("name browse failed")
+            return raw
+        try:
+            return scanners.annotate_names(raw, hints)
+        except Exception:  # noqa: BLE001
+            _LOG.warning("name browse failed")
+            return raw
 
     def apply_inventory(self, inventory: dict[str, Any], source: str,
                         secret: str = "") -> dict[str, int | str]:
@@ -532,6 +707,7 @@ class TopologyService:
                     if isinstance(value, str):
                         obs[key] = scrub_text(value, secret)
                 match = match_device(current, obs)
+                obs = decorate_observation(obs, current, match)
                 row, action = merge_row(match, obs)
                 if secret:
                     for key, value in list(row.items()):
@@ -596,7 +772,7 @@ class TopologyService:
             "auto": auto,
             "manual": manual,
             "markdown": export_markdown(auto, manual),
-            "filename": f"{device_id}.md",
+            "filename": _download_name(device.get("name") or device_id),
         }
 
     def set_manual(self, device_id: str, manual: str) -> dict[str, Any] | None:
@@ -627,6 +803,8 @@ class TopologyService:
         }}
 
     def create_rack(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "rack must be an object"
         try:
             units = int(payload.get("units") or 42)
         except (TypeError, ValueError):
@@ -649,6 +827,8 @@ class TopologyService:
         return rack, ""
 
     def create_mount(self, rack_id: str, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "mount must be an object"
         rack = self.store.get_rack(rack_id)
         if rack is None:
             return None, "rack not found"
@@ -677,6 +857,8 @@ class TopologyService:
         return self.store.delete_mount(mount_id)
 
     def create_cable(self, payload: dict[str, Any]) -> tuple[dict | None, str]:
+        if not isinstance(payload, dict):
+            return None, "cable must be an object"
         kind = str(payload.get("kind") or "copper")
         if kind not in CABLE_KINDS:
             return None, "unknown cable kind"
@@ -850,6 +1032,7 @@ class TopologyService:
         return {
             "id": device["id"],
             "name": device.get("name") or device["id"],
+            "name_source": "auto" if device.get("name_source") == "auto" else "manual",
             "kind": device.get("kind") or "unknown",
             "source": device.get("source") or "",
             "protected": bool(flag(device, "protected")),
@@ -941,7 +1124,7 @@ def _public_meta(meta: Any) -> dict[str, Any]:
     ai = meta.get("ai")
     if isinstance(ai, dict):
         out["ai"] = ai
-    for key in ("preset_id", "badge", "layer", "role", "u_height", "faceplate"):
+    for key in ("preset_id", "badge", "layer", "role", "u_height", "faceplate", "suggested_preset"):
         if meta.get(key) not in (None, ""):
             out[key] = meta.get(key)
     return out
@@ -957,3 +1140,73 @@ def _coord(value: Any) -> float:
     if not -20000 <= number <= 20000:
         raise ValueError("position is out of range")
     return number
+
+
+def _download_name(name: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in str(name or "device"))
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    cleaned = cleaned.strip(".-")[:60]
+    return f"{cleaned or 'device'}.md"
+
+
+def _soft_coord(value: Any, default: float) -> float:
+    try:
+        return _coord(value)
+    except ValueError:
+        return float(default)
+
+
+def _soft_zoom(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if number != number or number in {float("inf"), float("-inf")}:
+        return float(default)
+    return max(0.35, min(2.6, number))
+
+
+def _merge_name_meta(current: Any, extra: Any) -> dict[str, Any]:
+    meta = dict(current or {}) if isinstance(current, dict) else {}
+    incoming = extra if isinstance(extra, dict) else {}
+    for key in ("badge", "suggested_preset", "layer"):
+        if incoming.get(key) and not meta.get(key):
+            meta[key] = incoming[key]
+    return scrub_meta(meta)
+
+
+def _arrangement_body(payload: dict[str, Any], arrangement_id: str, name: str,
+                      devices: list[dict]) -> dict[str, Any]:
+    supplied = payload.get("positions") if isinstance(payload.get("positions"), dict) else None
+    source: dict[str, Any] = {}
+    if supplied is None:
+        for device in devices:
+            if isinstance(device.get("pos_x"), (int, float)) and isinstance(device.get("pos_y"), (int, float)):
+                source[str(device["id"])] = {"x": device["pos_x"], "y": device["pos_y"]}
+    else:
+        source = supplied
+    positions: dict[str, dict[str, float]] = {}
+    for key, spot in list(source.items())[:500]:
+        if not isinstance(spot, dict):
+            continue
+        try:
+            positions[str(key)[:80]] = {"x": _coord(spot.get("x")), "y": _coord(spot.get("y"))}
+        except ValueError:
+            continue
+    layers_in = payload.get("layers") if isinstance(payload.get("layers"), dict) else {}
+    view_in = payload.get("view") if isinstance(payload.get("view"), dict) else {}
+    return {
+        "id": arrangement_id,
+        "name": name[:80],
+        "positions": positions,
+        "layers": {
+            key: bool(layers_in.get(key, True))
+            for key in ("physical", "tailscale", "ai", "hypervisor")
+        },
+        "view": {
+            "x": _soft_coord(view_in.get("x"), 24),
+            "y": _soft_coord(view_in.get("y"), 16),
+            "k": _soft_zoom(view_in.get("k"), 1),
+        },
+    }

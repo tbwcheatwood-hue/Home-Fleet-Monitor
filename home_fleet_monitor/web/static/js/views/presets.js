@@ -7,6 +7,7 @@ let root = null;
 let ctxRef = null;
 let presets = [];
 let devices = [];
+let arrangements = [];
 
 export function render(el, ctx) {
   root = el;
@@ -47,6 +48,17 @@ export function render(el, ctx) {
           <button class="btn btn-quiet" type="button" data-action="import">Import JSON</button>
         </div>
       </section>
+      <section class="panel">
+        <h3>Arrangement presets</h3>
+        <p class="panel-sub">Built-in layouts live in the Topology toolbar. Export writes saved snapshots only.</p>
+        <label class="field-label">Saved layout <select class="select" data-role="layout-pick"></select></label>
+        <div class="topo-actions">
+          <button class="btn btn-quiet" type="button" data-action="export-layout">Export JSON</button>
+          <button class="btn btn-quiet" type="button" data-action="import-layout">Import JSON</button>
+          <button class="btn btn-quiet" type="button" data-action="delete-layout">Delete saved</button>
+        </div>
+        <textarea class="input topo-notes" data-role="layout-json" rows="6" spellcheck="false"></textarea>
+      </section>
     </div>
     <section class="panel preset-catalog" data-role="catalog"></section>`;
   el.querySelector('[data-action="create"]').addEventListener("click", createNode);
@@ -54,6 +66,9 @@ export function render(el, ctx) {
   el.querySelector('[data-action="save"]').addEventListener("click", savePreset);
   el.querySelector('[data-action="export"]').addEventListener("click", exportJson);
   el.querySelector('[data-action="import"]').addEventListener("click", importJson);
+  el.querySelector('[data-action="export-layout"]').addEventListener("click", exportLayouts);
+  el.querySelector('[data-action="import-layout"]').addEventListener("click", importLayouts);
+  el.querySelector('[data-action="delete-layout"]').addEventListener("click", deleteLayout);
   refresh();
 }
 
@@ -69,12 +84,14 @@ export function destroy() {
 async function refresh() {
   if (!root) return;
   try {
-    const [presetPayload, graphPayload] = await Promise.all([
+    const [presetPayload, graphPayload, layoutPayload] = await Promise.all([
       apiGet("/api/v2/topology/presets"),
       apiGet("/api/v2/topology/graph"),
+      apiGet("/api/v2/topology/arrangements"),
     ]);
     presets = (presetPayload && presetPayload.presets) || [];
     devices = (graphPayload && graphPayload.devices) || [];
+    arrangements = ((layoutPayload && layoutPayload.arrangements) || []).filter((item) => !item.builtin);
   } catch (err) {
     note(err.message || "Presets are unavailable");
     return;
@@ -87,6 +104,7 @@ function paint() {
   fillSelect(root.querySelector("[data-role=create-preset]"), presets, "id", "name");
   fillSelect(root.querySelector("[data-role=apply-preset]"), presets, "id", "name");
   fillSelect(root.querySelector("[data-role=apply-device]"), devices, "id", "name");
+  fillSelect(root.querySelector("[data-role=layout-pick]"), arrangements, "id", "name");
   const catalog = root.querySelector("[data-role=catalog]");
   if (!catalog) return;
   catalog.innerHTML = `
@@ -202,6 +220,59 @@ async function importJson() {
     await refresh();
   } catch (err) {
     note(err.message || "Could not import presets");
+  }
+}
+
+async function exportLayouts() {
+  try {
+    const payload = await apiGet("/api/v2/topology/arrangements/export");
+    const text = JSON.stringify({ arrangements: (payload && payload.arrangements) || [] }, null, 2);
+    const box = root && root.querySelector("[data-role=layout-json]");
+    if (box) box.value = text;
+    const blob = new Blob([text], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "arrangements.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+    note("Saved layouts exported");
+  } catch (err) {
+    note(err.message || "Could not export layouts");
+  }
+}
+
+async function importLayouts() {
+  const box = root && root.querySelector("[data-role=layout-json]");
+  let payload;
+  try {
+    payload = JSON.parse(box ? box.value : "");
+  } catch (_err) {
+    note("That text is not JSON");
+    return;
+  }
+  try {
+    const result = await apiPost("/api/v2/topology/arrangements/import", payload);
+    note(`Imported ${result.saved || 0} layouts, skipped ${result.skipped || 0}`);
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not import layouts");
+  }
+}
+
+async function deleteLayout() {
+  const arrangementId = valueOf("[data-role=layout-pick]");
+  if (!arrangementId) {
+    note("Choose a saved layout");
+    return;
+  }
+  try {
+    await apiDelete(`/api/v2/topology/arrangements/${encodeURIComponent(arrangementId)}`);
+    note("Layout deleted");
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not delete that layout");
   }
 }
 

@@ -35,7 +35,7 @@ from .api import topology as topology_api
 from .collectors.gpu_manager import GPUManager
 from .config import HISTORY_RANGES, THEMES, Config, load_config, save_config
 from .state import AppState
-from .utils import utc_now_iso
+from .utils import json_object, utc_now_iso
 
 _WEB_DIR = Path(__file__).resolve().parent / "web"
 _LOG = logging.getLogger("home_fleet_monitor")
@@ -231,7 +231,7 @@ def create_app(mode: str = "hub", config: Config | None = None,
 
     @app.post("/api/v2/config")
     def config_update():
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         changed: dict[str, Any] = {}
         if "theme" in payload:
             theme = str(payload.get("theme") or "")

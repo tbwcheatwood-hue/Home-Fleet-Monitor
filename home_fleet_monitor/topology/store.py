@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 _DEVICE_COLUMNS = (
-    "id", "name", "kind", "source", "protected", "hidden", "name_locked", "pos_locked",
+    "id", "name", "name_source", "kind", "source", "protected", "hidden", "name_locked", "pos_locked",
     "fleet_node_id", "hostname", "ip", "mac", "vlan", "site", "subnet", "connection",
     "parent_id", "vendor", "model", "os_name", "cpu", "ram_mib", "disk",
     "ports_json", "meta_json", "pos_x", "pos_y",
@@ -50,6 +50,7 @@ class TopologyStore:
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL DEFAULT '',
+                name_source TEXT NOT NULL DEFAULT 'manual',
                 kind TEXT NOT NULL DEFAULT 'unknown',
                 source TEXT NOT NULL DEFAULT 'manual',
                 protected INTEGER NOT NULL DEFAULT 0,
@@ -153,8 +154,20 @@ class TopologyStore:
                 created_ts REAL NOT NULL,
                 updated_ts REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS arrangements (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                body_json TEXT NOT NULL,
+                created_ts REAL NOT NULL,
+                updated_ts REAL NOT NULL
+            );
             """
         )
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(devices)")}
+        if "name_source" not in columns:
+            self._conn.execute(
+                "ALTER TABLE devices ADD COLUMN name_source TEXT NOT NULL DEFAULT 'manual'"
+            )
         self._conn.commit()
 
     def _device_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
@@ -201,6 +214,7 @@ class TopologyStore:
             payload = {
                 "id": device["id"],
                 "name": device.get("name") or "",
+                "name_source": "auto" if device.get("name_source") == "auto" else "manual",
                 "kind": device.get("kind") or "unknown",
                 "source": device.get("source") or "manual",
                 "protected": 1 if int(device.get("protected") or 0) else 0,
@@ -506,6 +520,56 @@ class TopologyStore:
             cur = self._conn.execute("DELETE FROM presets WHERE id = ?", (preset_id,))
             self._conn.commit()
             return cur.rowcount > 0
+
+    def list_arrangements(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM arrangements ORDER BY name, id").fetchall()
+        return [self._json_body(row) for row in rows]
+
+    def get_arrangement(self, arrangement_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM arrangements WHERE id = ?", (arrangement_id,)
+            ).fetchone()
+        return self._json_body(row) if row else None
+
+    def save_arrangement(self, body: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        arrangement_id = str(body.get("id") or "")
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT created_ts FROM arrangements WHERE id = ?", (arrangement_id,)
+            ).fetchone()
+            created = float(existing["created_ts"]) if existing else now
+            self._conn.execute(
+                """INSERT INTO arrangements (id, name, body_json, created_ts, updated_ts)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                     name = excluded.name,
+                     body_json = excluded.body_json,
+                     updated_ts = excluded.updated_ts""",
+                (arrangement_id, str(body.get("name") or "")[:80], _dumps(body), created, now),
+            )
+            self._conn.commit()
+        return self.get_arrangement(arrangement_id) or body
+
+    def delete_arrangement(self, arrangement_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM arrangements WHERE id = ?", (arrangement_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def _json_body(self, row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            body = json.loads(row["body_json"] or "{}")
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        body["id"] = row["id"]
+        body["name"] = row["name"]
+        body["builtin"] = False
+        return body
 
     def _preset_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
         try:

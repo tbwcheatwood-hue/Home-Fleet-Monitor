@@ -77,6 +77,8 @@ class MccManager:
         return cards
 
     def evaluate(self, request: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(request, dict):
+            raise ValueError("fit request must be an object")
         return evaluate_fit(request, self.nodes())
 
     def strip(self) -> dict[str, Any]:

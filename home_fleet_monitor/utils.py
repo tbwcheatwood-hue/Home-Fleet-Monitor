@@ -5,6 +5,16 @@ from __future__ import annotations
 import datetime as _dt
 
 
+def json_object(value: object) -> dict:
+    """Return a JSON object body, or an empty dict for any other JSON value.
+
+    Endpoints read named fields out of the request body. A JSON array, string or
+    number must behave like an absent body, so the field checks answer 400
+    instead of raising ``AttributeError`` and turning a bad request into a 500.
+    """
+    return value if isinstance(value, dict) else {}
+
+
 def utc_now_iso() -> str:
     """UTC timestamp with a trailing ``Z`` (stdlib only, Python 3.10 safe)."""
     return (_dt.datetime.now(tz=_dt.timezone.utc)

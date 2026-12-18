@@ -123,7 +123,13 @@ an AI snapshot, and it cannot rename, move or delete them. Presets
 uses the local CLI (`tailscale status --json`). `HFM_TAILSCALE_API_KEY` and
 `HFM_TAILSCALE_TAILNET` add the admin API when both are set. Custom AI URLs
 come from the topology setting `ai_endpoints` or `HFM_AI_ENDPOINTS`. Only
-private and loopback URLs are accepted.
+private and loopback URLs are accepted. Discovered devices with a blank,
+address-like, or still-automatic name get a readable label (`name_source=auto`).
+Rows already stored, fleet peers, and any name marked `manual` are left as
+written. `POST /api/v2/topology/arrangements/apply` moves unlocked nodes into
+one of six built-in layouts or a saved snapshot. mDNS (`avahi-browse`) and a
+short SSDP query add hostname hints during a LAN scan and are skipped with a
+log line when they are unavailable.
 
 `/mcp` is off unless `HFM_MCP_ENABLED=1` or the topology setting `mcp_enabled`
 is on. It accepts loopback clients unless `HFM_MCP_ALLOW_LAN=1`.

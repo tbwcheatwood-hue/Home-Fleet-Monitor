@@ -124,6 +124,8 @@ class FleetRegistry:
         }
 
     def add_peer(self, entry: dict[str, Any]) -> tuple[bool, str]:
+        if not isinstance(entry, dict):
+            return False, "invalid peer entry"
         try:
             peer = self._normalise_peer(entry)
             if not peer["host"]:

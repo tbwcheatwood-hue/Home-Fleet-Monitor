@@ -5,6 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from ..config import HISTORY_RANGES, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS
+from ..utils import json_object
 
 
 def _error(message: str, status: int = 503):
@@ -53,7 +54,7 @@ def create_blueprint(state) -> Blueprint:
         db = state.history
         if db is None:
             return _error("history is disabled in this mode")
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         raw = payload.get("retention_days")
         try:
             days = int(raw)

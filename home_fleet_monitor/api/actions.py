@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, jsonify, request
 
+from ..utils import json_object
+
 BACKEND_NAMES = ("ollama", "lmstudio", "llamacpp", "vllm")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1", ""}
 
@@ -69,7 +71,7 @@ def create_blueprint(state) -> Blueprint:
         if state.mcc is None:
             return jsonify({"ok": False,
                             "message": "model control is disabled in this mode"}), 503
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         model = str(payload.get("model") or "").strip()
         if not model or len(model) > 200:
             return jsonify({"ok": False, "message": "model is required"}), 400

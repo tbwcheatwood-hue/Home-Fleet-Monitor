@@ -348,6 +348,7 @@ def blank_device(**fields: Any) -> dict[str, Any]:
         "protected": 0,
         "hidden": 0,
         "name_locked": 0,
+        "name_source": "manual",
         "pos_locked": 0,
         "fleet_node_id": "",
         "hostname": "",
@@ -387,6 +388,7 @@ def blank_device(**fields: Any) -> dict[str, Any]:
     row["protected"] = 1 if flag(row, "protected") else 0
     row["hidden"] = 1 if flag(row, "hidden") else 0
     row["name_locked"] = 1 if flag(row, "name_locked") else 0
+    row["name_source"] = "auto" if row.get("name_source") == "auto" else "manual"
     row["pos_locked"] = 1 if flag(row, "pos_locked") else 0
     return row
 
@@ -535,6 +537,14 @@ def _fill_empty(row: dict, observed: dict, keys: tuple[str, ...]) -> None:
             row[key] = observed[key]
 
 
+def _name_editable(row: dict) -> bool:
+    if flag(row, "name_locked") or flag(row, "protected"):
+        return False
+    if row.get("source") == "fleet" or row.get("fleet_node_id"):
+        return False
+    return str(row.get("name_source") or "manual") != "manual"
+
+
 def _keep_ping(row: dict, observed: dict) -> bool:
     meta = observed.get("meta") if isinstance(observed.get("meta"), dict) else {}
     if not isinstance(meta.get("tailscale"), dict) and not isinstance(meta.get("ai"), dict):
@@ -561,11 +571,16 @@ def merge_row(existing: dict | None, observed: dict) -> tuple[dict, str]:
     if existing is None:
         kind = obs.get("kind") if obs.get("kind") in KINDS else classify_ports(
             [row["port"] for row in obs["ports"]])
+        source = obs.get("source") or "lan"
+        name_source = obs.get("name_source")
+        if name_source not in {"auto", "manual"}:
+            name_source = "manual" if source in {"manual", "fleet"} else "auto"
         row = blank_device(
             id=obs.get("id") or slug(obs.get("mac") or obs.get("ip") or obs.get("name")),
             name=obs.get("name") or obs.get("hostname") or obs.get("ip") or "device",
             kind=kind,
-            source=obs.get("source") or "lan",
+            source=source,
+            name_source=name_source,
             protected=0,
             hidden=0,
             ip=obs.get("ip") or "",
@@ -628,8 +643,10 @@ def merge_row(existing: dict | None, observed: dict) -> tuple[dict, str]:
         row["hidden"] = 1 if flag(existing, "hidden") else 0
         return row, "attached"
 
-    if not flag(row, "name_locked") and obs.get("name"):
+    if _name_editable(row) and obs.get("name"):
         row["name"] = str(obs["name"])[:80]
+        if obs.get("name_source") in {"auto", "manual"}:
+            row["name_source"] = obs["name_source"]
     observed_kind = obs.get("kind") if obs.get("kind") in KINDS else ""
     if observed_kind and KIND_RANK.get(observed_kind, 0) >= KIND_RANK.get(str(row.get("kind")), 0):
         row["kind"] = observed_kind
@@ -678,7 +695,11 @@ def apply_fleet(existing: dict | None, node: dict, *, index: int) -> dict:
     row["meta"] = dict(existing.get("meta") or {})
     row["fleet_node_id"] = fid or row.get("fleet_node_id") or ""
     row["protected"] = 1
-    if not flag(row, "name_locked") and (row.get("source") == "fleet" or not row.get("name")):
+    if (
+        not flag(row, "name_locked")
+        and row.get("name_source") != "auto"
+        and (row.get("source") == "fleet" or not row.get("name"))
+    ):
         row["name"] = label
     if row.get("source") == "fleet":
         if ip:

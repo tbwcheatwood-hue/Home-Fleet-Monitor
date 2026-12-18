@@ -12,7 +12,9 @@ let graph = { devices: [], links: [], facets: {}, hidden: 0 };
 let filters = { subnet: "", vlan: "", site: "", connection: "" };
 let layers = { physical: true, tailscale: true, ai: true, hypervisor: true };
 let presets = [];
+let layouts = [];
 let selectedId = null;
+let arranging = false;
 let view = { x: 24, y: 16, k: 1 };
 let pointer = null;
 let timer = null;
@@ -49,6 +51,10 @@ export function render(el, ctx) {
       <button class="btn btn-quiet" type="button" data-action="zoom-in">Zoom in</button>
       <button class="btn btn-quiet" type="button" data-action="zoom-out">Zoom out</button>
       <button class="btn btn-quiet" type="button" data-action="zoom-reset">Reset</button>
+      <label>Layout <select class="select" data-role="layout"></select></label>
+      <label class="check-row"><input type="checkbox" data-role="layout-force"> Force rearrange all</label>
+      <button class="btn btn-quiet" type="button" data-action="apply-layout">Apply layout</button>
+      <button class="btn btn-quiet" type="button" data-action="save-layout">Save layout</button>
       <label class="check-row"><input type="checkbox" data-layer="physical" checked> LAN</label>
       <label class="check-row"><input type="checkbox" data-layer="tailscale" checked> Tailscale</label>
       <label class="check-row"><input type="checkbox" data-layer="ai" checked> Local AI</label>
@@ -66,6 +72,7 @@ export function render(el, ctx) {
         <label class="check-row"><input type="checkbox" data-setting="probes"> Ping / port / health</label>
         <label class="check-row"><input type="checkbox" data-setting="mcp_enabled"> MCP on loopback</label>
         <p class="panel-sub" data-role="importer-note"></p>
+        <button class="btn btn-quiet" type="button" data-action="rerun-names">Re-run auto-naming</button>
         <h3>Add device</h3>
         <input class="input" data-role="new-name" placeholder="Name" autocomplete="off">
         <input class="input" data-role="new-ip" placeholder="IP address" autocomplete="off">
@@ -100,6 +107,9 @@ export function render(el, ctx) {
     });
   });
   el.querySelector('[data-action="add-device"]').addEventListener("click", addDevice);
+  el.querySelector('[data-action="apply-layout"]').addEventListener("click", applyLayout);
+  el.querySelector('[data-action="save-layout"]').addEventListener("click", saveLayout);
+  el.querySelector('[data-action="rerun-names"]').addEventListener("click", rerunNames);
   el.querySelectorAll("[data-setting]").forEach((input) => {
     input.addEventListener("change", () => saveSetting(input));
   });
@@ -112,12 +122,13 @@ export function render(el, ctx) {
 
   loadSettings();
   loadPresets();
+  loadLayouts();
   refresh();
   timer = setInterval(refresh, 8000);
 }
 
 export function update(model) {
-  if (!root || pointer) return;
+  if (!root || pointer || arranging) return;
   const nodes = (model && model.nodes) || [];
   let changed = false;
   (graph.devices || []).forEach((device) => {
@@ -131,7 +142,7 @@ export function update(model) {
       changed = true;
     }
   });
-  if (changed) paint();
+  if (changed) patchLiveStatus();
 }
 
 export function onRoute(_el, param) {
@@ -143,12 +154,13 @@ export function destroy() {
   if (timer) clearInterval(timer);
   timer = null;
   pointer = null;
+  arranging = false;
   root = null;
   ctxRef = null;
 }
 
 async function refresh() {
-  if (!root) return;
+  if (!root || arranging || pointer) return;
   try {
     const payload = await apiGet("/api/v2/topology/graph");
     if (!root) return;
@@ -371,6 +383,8 @@ function paintDrawer() {
     ${device.fleet ? `<p class="panel-sub">Fleet CPU ${esc(num(fleet.cpu_pct))}% · RAM ${esc(num(fleet.ram_pct))}% · ${esc(fleet.gpu_count || 0)} GPU · ${esc(num(fleet.temp_c))} °C</p>` : ""}
     <p class="panel-sub">Probe ${esc((device.probe && device.probe.detail) || "no probe yet")}</p>
     ${overlayText(device)}
+    <label class="field-label">Name <input class="input" data-field="name" value="${esc(device.name || "")}"></label>
+    <p class="panel-sub">Name source ${esc(device.name_source || "manual")}</p>
     <dl class="topo-facts">
       <div><dt>IP</dt><dd>${esc(device.ip || "—")}</dd></div>
       <div><dt>MAC</dt><dd>${esc(device.mac || "—")}</dd></div>
@@ -404,6 +418,7 @@ function paintDrawer() {
     <button class="btn btn-quiet" type="button" data-action="link-ai">Draw AI link</button>
     <div class="topo-actions">
       <button class="btn" type="button" data-action="save-meta">Save details</button>
+      <button class="btn btn-quiet" type="button" data-action="reset-name">Reset to auto-name</button>
       <button class="btn btn-quiet" type="button" data-action="toggle-lock">${device.locked ? "Unlock" : "Lock"}</button>
       ${device.fleet_node_id ? `<button class="btn btn-quiet" type="button" data-action="open-node">Fleet detail</button>` : ""}
       <button class="btn btn-quiet" type="button" data-action="hide-device">Hide</button>
@@ -421,6 +436,7 @@ function paintDrawer() {
     paint();
   });
   drawer.querySelector('[data-action="save-meta"]').addEventListener("click", saveMeta);
+  drawer.querySelector('[data-action="reset-name"]').addEventListener("click", () => resetName(device.id));
   drawer.querySelector('[data-action="apply-preset"]').addEventListener("click", () => applyPreset(device.id));
   drawer.querySelector('[data-action="save-preset"]').addEventListener("click", () => savePreset(device.id));
   drawer.querySelector('[data-action="link-ai"]').addEventListener("click", () => linkAi(device.id));
@@ -431,6 +447,15 @@ function paintDrawer() {
   drawer.querySelector('[data-action="save-doc"]').addEventListener("click", saveDoc);
   drawer.querySelector('[data-action="export-doc"]').addEventListener("click", exportDoc);
   loadDrawerDoc(device.id);
+}
+
+function patchLiveStatus() {
+  if (!root) return;
+  (graph.devices || []).forEach((device) => {
+    const dot = root.querySelector(`[data-device="${cssEscape(device.id)}"] .topo-status`);
+    if (dot) dot.setAttribute("fill", statusColor(device.status));
+  });
+  patchDrawerStatus();
 }
 
 function patchDrawerStatus() {
@@ -468,6 +493,7 @@ async function saveMeta() {
   root.querySelectorAll("[data-field]").forEach((field) => {
     body[field.dataset.field] = field.value;
   });
+  if (body.name === device.name) delete body.name;
   try {
     await apiPut(`/api/v2/topology/devices/${encodeURIComponent(device.id)}`, body);
     await refresh();
@@ -496,7 +522,7 @@ async function exportDoc() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = payload.filename || "device.md";
+  link.download = safeDownload(payload.filename);
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -720,6 +746,120 @@ function overlayText(device) {
   return `<p class="panel-sub">${esc(lines.join(" · "))}</p>`;
 }
 
+async function loadLayouts() {
+  try {
+    const payload = await apiGet("/api/v2/topology/arrangements");
+    layouts = (payload && payload.arrangements) || [];
+  } catch (_err) {
+    layouts = [];
+  }
+  const select = root && root.querySelector("[data-role=layout]");
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = layouts.map((item) => (
+    `<option value="${esc(item.id)}">${esc(item.name || item.id)}</option>`
+  )).join("");
+  if ([...select.options].some((option) => option.value === current)) select.value = current;
+}
+
+async function applyLayout() {
+  const select = root && root.querySelector("[data-role=layout]");
+  const forceBox = root && root.querySelector("[data-role=layout-force]");
+  const id = select ? select.value : "";
+  if (!id) return;
+  try {
+    const result = await apiPost("/api/v2/topology/arrangements/apply", {
+      id,
+      force: Boolean(forceBox && forceBox.checked),
+    });
+    if (result.layers) {
+      Object.keys(layers).forEach((key) => {
+        if (key in result.layers) layers[key] = Boolean(result.layers[key]);
+      });
+      root.querySelectorAll("[data-layer]").forEach((input) => {
+        input.checked = layers[input.dataset.layer] !== false;
+      });
+    }
+    if (result.view) {
+      view.x = Number(result.view.x);
+      view.y = Number(result.view.y);
+      view.k = Number(result.view.k) || view.k;
+    }
+    animateTo(result.positions || {});
+    note(result.skipped ? `Layout applied, ${result.skipped} locked` : "Layout applied");
+  } catch (err) {
+    note(err.message || "Could not apply that layout");
+  }
+}
+
+async function saveLayout() {
+  const name = window.prompt("Layout name", "My layout");
+  if (!name) return;
+  try {
+    await apiPost("/api/v2/topology/arrangements", { name, layers, view });
+    note("Layout saved");
+    await loadLayouts();
+  } catch (err) {
+    note(err.message || "Could not save that layout");
+  }
+}
+
+async function rerunNames() {
+  try {
+    const result = await apiPost("/api/v2/topology/naming/rerun", {});
+    note(`Auto-named ${result.renamed || 0} unlocked devices`);
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not re-run auto-naming");
+  }
+}
+
+async function resetName(deviceId) {
+  try {
+    await apiPost(`/api/v2/topology/devices/${encodeURIComponent(deviceId)}/reset-name`, {});
+    note("Name reset");
+    await refresh();
+  } catch (err) {
+    note(err.message || "Could not reset that name");
+  }
+}
+
+function animateTo(positions) {
+  const ids = Object.keys(positions || {});
+  if (!ids.length || !root) return;
+  const from = {};
+  ids.forEach((id) => {
+    const device = (graph.devices || []).find((item) => item.id === id);
+    if (!device) return;
+    const at = place(device, 0);
+    from[id] = { x: at.x, y: at.y };
+    device.x = at.x;
+    device.y = at.y;
+  });
+  arranging = true;
+  const started = performance.now();
+  const step = (now) => {
+    if (!root) {
+      arranging = false;
+      return;
+    }
+    const t = Math.min(1, (now - started) / 300);
+    const ease = t * (2 - t);
+    ids.forEach((id) => {
+      const device = (graph.devices || []).find((item) => item.id === id);
+      const origin = from[id];
+      const target = positions[id];
+      if (!device || !origin || !target) return;
+      device.x = origin.x + (Number(target.x) - origin.x) * ease;
+      device.y = origin.y + (Number(target.y) - origin.y) * ease;
+    });
+    paintCanvas();
+    if (t < 1) requestAnimationFrame(step);
+    else arranging = false;
+  };
+  requestAnimationFrame(step);
+}
+
 async function loadPresets() {
   try {
     const payload = await apiGet("/api/v2/topology/presets");
@@ -791,6 +931,12 @@ function trim(value, length) {
 function note(message) {
   const host = root && root.querySelector("[data-role=scan-note]");
   if (host) host.textContent = message || "";
+}
+
+function safeDownload(name) {
+  const cleaned = String(name || "device.md").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  if (!cleaned) return "device.md";
+  return cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`;
 }
 
 function cssEscape(value) {

@@ -237,7 +237,7 @@ class DiagnosticsService:
     def report(self, request: dict[str, Any] | None = None) -> dict[str, Any]:
         from .ai_analyzer import summarize
 
-        request = request or {}
+        request = request if isinstance(request, dict) else {}
         payload = self._payload()
         checks = run_checks(payload, self._node_list())
         history_stats = None

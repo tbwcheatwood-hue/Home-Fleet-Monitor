@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
+from ..utils import json_object
+
 
 def _error(message: str, status: int = 503):
     return jsonify({"ok": False, "message": message}), status
@@ -39,7 +41,7 @@ def create_blueprint(state) -> Blueprint:
         manager = state.mcc
         if manager is None:
             return _error("model control is disabled in this mode")
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         try:
             result = manager.evaluate(payload)
         except ValueError as exc:

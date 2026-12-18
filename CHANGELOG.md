@@ -12,6 +12,7 @@ All notable changes to Home Fleet Monitor are documented in this file.
 - Optional loopback MCP endpoint at `/mcp` (off until enabled)
 - Eight built-in node presets, custom preset import/export, and non-destructive apply
 - Tailscale mesh edges (direct, peer relay, DERP) and a local AI runtime probe for LM Studio, Ollama and ComfyUI
+- Six canvas arrangement presets, saved layout snapshots, and auto-naming that leaves manual names untouched
 
 ## [v4.0.0] — 2026-12-11
 

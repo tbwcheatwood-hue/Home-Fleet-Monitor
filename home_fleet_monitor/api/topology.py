@@ -12,6 +12,7 @@ import os
 from flask import Blueprint, Response, jsonify, request
 
 from ..topology.mcp import response_for
+from ..utils import json_object
 
 _MAX_BODY = 262144
 
@@ -85,7 +86,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        updated, error = svc.update_settings(request.get_json(silent=True) or {})
+        updated, error = svc.update_settings(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, "settings": updated})
@@ -102,7 +103,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         kind = str(payload.get("kind") or "").strip()
         result = svc.run_scan(kind, payload)
         return jsonify(result), (200 if result.get("ok") else 400)
@@ -112,7 +113,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        detail, error = svc.create_manual(request.get_json(silent=True) or {})
+        detail, error = svc.create_manual(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify(detail)
@@ -142,7 +143,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        detail, error = svc.update_device(device_id, request.get_json(silent=True) or {})
+        detail, error = svc.update_device(device_id, json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), (404 if error == "device not found" else 400)
         return jsonify(detail)
@@ -152,7 +153,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         detail, error = svc.set_position(
             device_id, payload.get("x"), payload.get("y"), bool(payload.get("locked", True)),
         )
@@ -183,7 +184,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         doc = svc.set_manual(device_id, str(payload.get("manual") or ""))
         if doc is None:
             return jsonify({"ok": False, "message": "device not found"}), 404
@@ -207,7 +208,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        link, error = svc.add_link(request.get_json(silent=True) or {})
+        link, error = svc.add_link(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, "link": link})
@@ -231,7 +232,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        rack, error = svc.create_rack(request.get_json(silent=True) or {})
+        rack, error = svc.create_rack(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, "rack": rack})
@@ -248,7 +249,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        mount, error = svc.create_mount(rack_id, request.get_json(silent=True) or {})
+        mount, error = svc.create_mount(rack_id, json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, "mount": mount})
@@ -265,7 +266,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        cable, error = svc.create_cable(request.get_json(silent=True) or {})
+        cable, error = svc.create_cable(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, "cable": cable})
@@ -296,7 +297,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        result, error = svc.import_presets(request.get_json(silent=True) or {})
+        result, error = svc.import_presets(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify({"ok": True, **(result or {})})
@@ -306,7 +307,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         device_id = str(payload.get("device_id") or "")
         if device_id:
             preset, error = svc.save_as_preset(device_id, str(payload.get("name") or ""))
@@ -335,7 +336,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        detail, error = svc.create_from_preset(request.get_json(silent=True) or {})
+        detail, error = svc.create_from_preset(json_object(request.get_json(silent=True)))
         if error:
             return jsonify({"ok": False, "message": error}), 400
         return jsonify(detail)
@@ -345,7 +346,7 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         detail, error = svc.apply_preset_to(device_id, str(payload.get("preset_id") or ""))
         if error:
             status = 404 if error in {"device not found", "preset not found"} else 400
@@ -357,12 +358,89 @@ def create_blueprint(state) -> Blueprint:
         svc = _service(state)
         if svc is None:
             return _unavailable()
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         preset, error = svc.save_as_preset(device_id, str(payload.get("name") or ""))
         if error:
             status = 404 if error == "device not found" else 400
             return jsonify({"ok": False, "message": error}), status
         return jsonify({"ok": True, "preset": preset})
+
+    @bp.get("/api/v2/topology/arrangements")
+    def list_arrangements():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        return jsonify({"ok": True, "arrangements": svc.list_arrangements()})
+
+    @bp.get("/api/v2/topology/arrangements/export")
+    def export_arrangements():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        return jsonify({"ok": True, "arrangements": svc.export_arrangements()})
+
+    @bp.post("/api/v2/topology/arrangements/import")
+    def import_arrangements():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        result, error = svc.import_arrangements(json_object(request.get_json(silent=True)))
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
+        return jsonify({"ok": True, **(result or {})})
+
+    @bp.post("/api/v2/topology/arrangements")
+    def save_arrangement():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        saved, error = svc.save_arrangement(json_object(request.get_json(silent=True)))
+        if error:
+            return jsonify({"ok": False, "message": error}), 400
+        return jsonify({"ok": True, "arrangement": saved})
+
+    @bp.delete("/api/v2/topology/arrangements/<arrangement_id>")
+    def delete_arrangement(arrangement_id: str):
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        ok, error = svc.delete_arrangement(arrangement_id)
+        if not ok:
+            status = 404 if error == "arrangement not found" else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify({"ok": True})
+
+    @bp.post("/api/v2/topology/arrangements/apply")
+    def apply_arrangement():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        payload = json_object(request.get_json(silent=True))
+        result, error = svc.apply_arrangement(
+            str(payload.get("id") or ""), bool(payload.get("force"))
+        )
+        if error:
+            status = 404 if error == "arrangement not found" else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify({"ok": True, **(result or {})})
+
+    @bp.post("/api/v2/topology/devices/<device_id>/reset-name")
+    def reset_name(device_id: str):
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        detail, error = svc.reset_auto_name(device_id)
+        if error:
+            status = 404 if error == "device not found" else 400
+            return jsonify({"ok": False, "message": error}), status
+        return jsonify(detail)
+
+    @bp.post("/api/v2/topology/naming/rerun")
+    def rerun_names():
+        svc = _service(state)
+        if svc is None:
+            return _unavailable()
+        return jsonify({"ok": True, **svc.rerun_names()})
 
     @bp.route("/mcp", methods=["GET", "POST"])
     def mcp_endpoint():

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -39,6 +40,14 @@ from .logic import (
 )
 
 _LOG = logging.getLogger("home_fleet_monitor.topology")
+_WARNED: set[str] = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
+    _LOG.warning(message)
 
 _HTTP_PORTS = {80, 443, 5000, 8006, 8080, 8123, 8443, 8765}
 
@@ -364,7 +373,7 @@ def run_tailscale(runner=None, api_fetch=None) -> dict[str, Any]:
     try:
         payload = runner()
     except Exception as exc:  # noqa: BLE001 - a missing CLI is a disabled module
-        _LOG.warning("tailscale status failed: %s", type(exc).__name__)
+        _warn_once("tailscale-status", f"tailscale status failed: {type(exc).__name__}")
         payload = None
     devices: list[dict[str, Any]] = []
     links: list[dict[str, Any]] = []
@@ -375,7 +384,7 @@ def run_tailscale(runner=None, api_fetch=None) -> dict[str, Any]:
     try:
         api_rows = api_fetch() if api_fetch else _tailscale_api_devices()
     except Exception as exc:  # noqa: BLE001
-        _LOG.warning("tailscale API failed: %s", type(exc).__name__)
+        _warn_once("tailscale-api", f"tailscale API failed: {type(exc).__name__}")
         api_rows = []
     known = {str(device.get("hostname") or "").lower() for device in devices if device.get("hostname")}
     for row in api_rows or []:
@@ -400,15 +409,15 @@ def _read_tailscale_status() -> dict | None:
         proc = subprocess.run(["tailscale", "status", "--json"], capture_output=True,
                               text=True, timeout=3.0, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        _LOG.warning("tailscale CLI unavailable: %s", type(exc).__name__)
+        _warn_once("tailscale-cli", f"tailscale CLI unavailable: {type(exc).__name__}")
         return None
     if proc.returncode != 0 or not proc.stdout:
-        _LOG.warning("tailscale status exited %s", proc.returncode)
+        _warn_once("tailscale-exit", f"tailscale status exited {proc.returncode}")
         return None
     try:
         payload = json.loads(proc.stdout)
     except ValueError:
-        _LOG.warning("tailscale status was not JSON")
+        _warn_once("tailscale-json", "tailscale status was not JSON")
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -419,7 +428,7 @@ def _tailscale_api_devices() -> list[dict[str, Any]]:
     if not key or not tailnet:
         return []
     if not re.fullmatch(r"[A-Za-z0-9._@:-]{1,80}", tailnet):
-        _LOG.warning("tailscale tailnet name was rejected")
+        _warn_once("tailscale-tailnet", "tailscale tailnet name was rejected")
         return []
     url = f"https://api.tailscale.com/api/v2/tailnet/{tailnet}/devices"
     request = urllib.request.Request(url, headers={
@@ -430,7 +439,7 @@ def _tailscale_api_devices() -> list[dict[str, Any]]:
         with urllib.request.urlopen(request, timeout=4.0) as response:
             payload = json.loads(response.read(1_000_000).decode("utf-8", "replace"))
     except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
-        _LOG.warning("tailscale API request failed: %s", type(exc).__name__)
+        _warn_once("tailscale-http", f"tailscale API request failed: {type(exc).__name__}")
         return []
     return parse_tailscale_api(payload)
 
@@ -448,14 +457,31 @@ def run_ai(devices: list[dict] | None = None, endpoints: str = "", fetch=None) -
     """Ask known private addresses about LM Studio, Ollama, ComfyUI and custom endpoints."""
     fetch = fetch or ai_get
     observations: dict[str, dict[str, Any]] = {}
-    asked = 0
-    for device_id, ip in _ai_hosts(devices or []):
-        asked += 1
-        snapshot = _ai_snapshot(ip, fetch)
-        if not snapshot:
-            continue
-        current = observations.setdefault(device_id, {"id": device_id, "source": "ai", "meta": {"ai": {}}})
-        current["meta"]["ai"].update(snapshot)
+    hosts = _ai_hosts(devices or [])
+    asked = len(hosts)
+    if hosts:
+        pool = ThreadPoolExecutor(max_workers=min(8, len(hosts)))
+        futures = [pool.submit(_ai_one, device_id, ip, fetch) for device_id, ip in hosts]
+        deadline = time.monotonic() + 12.0
+        try:
+            for future in futures:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    _warn_once("ai-budget", "AI probe stopped after the time budget")
+                    break
+                try:
+                    device_id, snapshot = future.result(timeout=left)
+                except Exception as exc:  # noqa: BLE001 - one host must not abort the sweep
+                    _warn_once(f"ai-{type(exc).__name__}", f"AI probe failed: {type(exc).__name__}")
+                    continue
+                if not snapshot:
+                    continue
+                current = observations.setdefault(
+                    device_id, {"id": device_id, "source": "ai", "meta": {"ai": {}}}
+                )
+                current["meta"]["ai"].update(snapshot)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     for url in _custom_urls(endpoints):
         result = _custom_probe(url, fetch)
         if result is None:
@@ -527,6 +553,14 @@ def _custom_urls(endpoints: str) -> list[str]:
     return urls
 
 
+def _ai_one(device_id: str, ip: str, fetch) -> tuple[str, dict[str, Any]]:
+    try:
+        return device_id, _ai_snapshot(ip, fetch)
+    except Exception as exc:  # noqa: BLE001
+        _warn_once(f"ai-{type(exc).__name__}", f"AI probe failed: {type(exc).__name__}")
+        return device_id, {}
+
+
 def _ai_snapshot(ip: str, fetch) -> dict[str, Any]:
     snapshot: dict[str, Any] = {}
     lm = _runtime_models(ip, 1234, ("/api/v1/models", "/v1/models"), fetch)
@@ -578,7 +612,7 @@ def _one_json(ip: str, port: int, path: str, fetch) -> dict[str, Any] | None:
     try:
         hit = fetch(ip, port, path)
     except Exception as exc:  # noqa: BLE001 - one closed port must not stop the sweep
-        _LOG.warning("AI probe %s:%s failed: %s", ip, port, type(exc).__name__)
+        _warn_once(f"ai-{type(exc).__name__}", f"AI probe failed: {type(exc).__name__}")
         return None
     return hit if isinstance(hit, dict) else None
 
@@ -651,7 +685,7 @@ def _custom_probe(url: str, fetch) -> dict[str, Any] | None:
     return {"name": name, "ok": bool(hit.get("ok")), "latency_ms": hit.get("latency_ms")}
 
 
-def ai_get(ip: str, port: int, path: str, timeout: float = 0.8) -> dict[str, Any] | None:
+def ai_get(ip: str, port: int, path: str, timeout: float = 0.45) -> dict[str, Any] | None:
     if not str(path).startswith("/") or ".." in path:
         return None
     url = f"http://{ip}:{int(port)}{path}"
@@ -679,3 +713,126 @@ def ai_get(ip: str, port: int, path: str, timeout: float = 0.8) -> dict[str, Any
     except ValueError:
         parsed = {}
     return {"ok": status < 500, "status": status, "body": parsed, "latency_ms": latency}
+
+
+def browse_service_names(timeout: float = 1.0) -> list[dict[str, str]]:
+    """Optional mDNS and SSDP hints. A missing tool disables only this lookup."""
+    rows: list[dict[str, str]] = []
+    try:
+        rows.extend(_browse_mdns(timeout))
+    except Exception:  # noqa: BLE001
+        _warn_once("mdns", "mDNS browse unavailable")
+    try:
+        rows.extend(_browse_ssdp(min(timeout, 0.6)))
+    except Exception:  # noqa: BLE001
+        _warn_once("ssdp", "SSDP browse unavailable")
+    return rows
+
+
+def annotate_names(raw: dict[str, Any], hints: list[dict]) -> dict[str, Any]:
+    by_ip: dict[str, dict] = {}
+    for hint in hints or []:
+        if not isinstance(hint, dict):
+            continue
+        ip = norm_ip(hint.get("ip"))
+        if ip and ip not in by_ip:
+            by_ip[ip] = hint
+    for device in raw.get("devices") or []:
+        if not isinstance(device, dict):
+            continue
+        hint = by_ip.get(norm_ip(device.get("ip")))
+        if not hint:
+            continue
+        meta = dict(device.get("meta") or {})
+        service = str(hint.get("service") or "")[:80]
+        if service and not meta.get("service"):
+            meta["service"] = service
+            device["meta"] = meta
+        hostname = str(hint.get("hostname") or "")[:80]
+        if hostname and not device.get("hostname"):
+            device["hostname"] = hostname
+    return raw
+
+
+def parse_avahi(text: str) -> list[dict[str, str]]:
+    found: list[dict[str, str]] = []
+    for line in str(text or "").splitlines():
+        if not line.startswith("="):
+            continue
+        parts = line.split(";")
+        if len(parts) < 8:
+            continue
+        ip = norm_ip(parts[7])
+        if not ip:
+            continue
+        host = parts[6].split(".", 1)[0] if len(parts) > 6 else ""
+        found.append({
+            "ip": ip,
+            "hostname": str(parts[3] or host)[:80],
+            "service": str(parts[4] or "")[:80],
+        })
+    return found
+
+
+def parse_ssdp(text: str) -> list[dict[str, str]]:
+    found: list[dict[str, str]] = []
+    for block in re.split(r"\n\s*\n", str(text or "")):
+        ip = ""
+        service = ""
+        for line in block.splitlines():
+            head, _, value = line.partition(":")
+            key = head.strip().lower()
+            value = value.strip()
+            if key == "st":
+                service = value[:80]
+            elif key in {"location", "al"}:
+                host = urlparse(value).hostname or ""
+                ip = norm_ip(host) or ip
+        if ip:
+            found.append({"ip": ip, "hostname": "", "service": service})
+    return found
+
+
+def _browse_mdns(timeout: float) -> list[dict[str, str]]:
+    if shutil.which("avahi-browse") is None:
+        _warn_once("mdns-missing", "mDNS browse skipped: avahi-browse is not installed")
+        return []
+    try:
+        proc = subprocess.run(
+            ["avahi-browse", "-artpk"],
+            capture_output=True,
+            text=True,
+            timeout=max(0.2, timeout),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        _warn_once("mdns-failed", "mDNS browse failed")
+        return []
+    return parse_avahi(proc.stdout or "")
+
+
+def _browse_ssdp(timeout: float) -> list[dict[str, str]]:
+    payload = (
+        "M-SEARCH * HTTP/1.1\r\n"
+        "HOST: 239.255.255.250:1900\r\n"
+        "MAN: \"ssdp:discover\"\r\n"
+        "MX: 1\r\n"
+        "ST: ssdp:all\r\n\r\n"
+    ).encode("ascii")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(max(0.2, min(timeout, 1.0)))
+        sock.sendto(payload, ("239.255.255.250", 1900))
+        chunks: list[str] = []
+        while len(chunks) < 12:
+            try:
+                data, _addr = sock.recvfrom(2048)
+            except (TimeoutError, socket.timeout):
+                break
+            chunks.append(data.decode("utf-8", "replace"))
+    except OSError:
+        _warn_once("ssdp-unavailable", "SSDP browse unavailable")
+        return []
+    finally:
+        sock.close()
+    return parse_ssdp("\n\n".join(chunks))

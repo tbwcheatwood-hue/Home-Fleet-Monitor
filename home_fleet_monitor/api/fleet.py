@@ -6,6 +6,8 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
+from ..utils import json_object
+
 
 def create_blueprint(state: Any) -> Blueprint:
     bp = Blueprint("fleet_v2", __name__, url_prefix="/api/v2")
@@ -35,7 +37,7 @@ def create_blueprint(state: Any) -> Blueprint:
         reg = registry()
         if reg is None:
             return jsonify({"ok": False, "message": "fleet registry not running"}), 400
-        payload = request.get_json(silent=True) or {}
+        payload = json_object(request.get_json(silent=True))
         ok, message = reg.add_peer(payload)
         return jsonify({"ok": ok, "message": message}), (200 if ok else 400)
 
